@@ -17,7 +17,7 @@ jobs:
       - name: ZIP dosyasını aç
         run: |
           mkdir source
-          ZIP=$(find . -maxdepth 1 -name "*.zip" | head -n 1)
+          ZIP="./BIST_ASISTAN_ANDROID_PROJE_YENI(1).zip"
           unzip -q "$ZIP" -d source
           echo "PROJECT_DIR=$(dirname "$(find source -name settings.gradle | head -n 1)")" >> $GITHUB_ENV
 
