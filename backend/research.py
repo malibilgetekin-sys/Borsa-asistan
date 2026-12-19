@@ -1,0 +1,157 @@
+"""Local adapter contract. No remote URLs, credentials or self-asserted trust."""
+from collections import deque
+from math import isfinite
+from statistics import median
+
+DAY = 86400000
+KINDS = {'financial', 'candles', 'context', 'KAP', 'EKAP', 'NEWS', 'ECONOMY',
+         'AKD', 'AKDE', 'MKK'}
+
+
+def number(x):
+    return type(x) in (float, int) and abs(x) < 10**18 and isfinite(x) and (x==0 or abs(x)>=1e-12)
+
+
+def word(s, limit=80):
+    return isinstance(s, str) and 0 < len(s) <= limit and s.isprintable() and s == s.strip()
+
+
+def require(test):
+    if not test:
+        raise ValueError('invalid research input')
+
+
+def topics(title):
+    # Literal topic tags, not sentiment or a prediction of the price response.
+    import re
+    terms = set(re.findall(r"\w+",title.replace("İ","i").lower()))
+    groups = {
+        "finansman":{"borçlanma","kredi","tahvil","finansman"},
+        "sermaye":{"sermaye","bedelli","bedelsiz","temettü"},
+        "ihale":{"ihale","sözleşme","sipariş","ihalesi"},
+        "hukuk":{"dava","ceza","yaptırım","tedbir"},
+        "makro":{"faiz","enflasyon","kur","tüfe"},
+        "finansal sonuç":{"bilanço","kâr","zarar","ciro"},
+    }
+    return [topic for topic,words in groups.items() if words & terms]
+
+
+def technical(rows, stamp):
+    require(isinstance(rows, list) and 35 <= len(rows) <= 500)
+    days, highs, lows, closes, volumes, ranges = [], [], [], [], [], []
+    for bar in rows:
+        require(isinstance(bar, list) and len(bar) == 6)
+        ts, op, high, low, close, volume = bar
+        require(type(ts) is int and 0 < ts <= stamp and (not days or ts-days[-1] >= 20*3600000))
+        require(all(number(x) and x > 0 for x in bar[1:]))
+        require(low <= min(op,close) <= max(op,close) <= high)
+        previous = closes[-1] if closes else close
+        ranges.append(max(high, previous)-min(low, previous))
+        days.append(ts)
+        closes.append(close)
+        highs.append(high)
+        lows.append(low)
+        volumes.append(volume)
+    require(stamp-days[-1] <= 7*DAY)
+    atr = sum(ranges[:14])/14
+    for r in ranges[14:]:
+        atr = (13*atr+r)/14
+    resistance, support = max(highs[-21:-1]), min(lows[-21:-1])
+    last = closes[-1]
+    avg = sum(closes[-20:])/20
+    direction = 1 if last > avg and last > closes[-21] else -1 if last < avg and last < closes[-21] else 0
+    volume_ratio = volumes[-1]/(sum(volumes[-21:-1])/20)
+    return dict(as_of=days[-1], atr=atr, sma20=avg, trend=direction, support=support,
+                resistance=resistance, momentum=100*(last/closes[-11]-1),
+                volume_ratio=volume_ratio, failed_breakout=highs[-1]>resistance>=last,
+                bottom_reversal=lows[-1]<support<last and last>closes[-2] and volume_ratio>1)
+
+
+class Research:
+    def __init__(self):
+        self.latest = {}
+        self.news = deque(maxlen=500)
+
+    def ingest(self, row, now):
+        require(isinstance(row,dict))
+        symbol, source, kind, ts = (row[k] for k in ('symbol','source','kind','available_ms'))
+        require(word(source,40) and kind in KINDS and type(ts) is int and 0 < ts <= now)
+        key = symbol, kind
+        item = dict(symbol=symbol, source=source, kind=kind, available_ms=ts)
+        if kind == 'financial':
+            require(word(row['sector']) and row['currency']=='TRY')
+            period = row['period_ms']
+            require(type(period) is int and 0 < period <= ts and ts-period <= 180*DAY)
+            fields = ('revenue','income','equity','debt','cash','operating_cash','capex')
+            require(all(number(row[k]) for k in fields))
+            require(row['revenue']>0 and min(row['cash'],row['debt'],row['capex'])>=0)
+            item.update(sector=row['sector'], period_ms=period, equity=row['equity'],
+                        margin=100*row['income']/row['revenue'], net_debt=row['debt']-row['cash'],
+                        free_cash=row['operating_cash']-row['capex'])
+        elif kind == 'candles':
+            item.update(technical(row['bars'],ts))
+        elif kind == 'context':
+            levels = row['levels']
+            require(isinstance(levels,list) and 4<=len(levels)<=5000)
+            require(all(number(x) and x>0 for x in levels) and all(a<b for a,b in zip(levels,levels[1:])))
+            require(type(row['continuous']) is bool and word(row['session']))
+            require(number(row['multiplier']) and 0<row['multiplier']<=20)
+            item.update(levels=levels,session=row['session'],continuous=row['continuous'],
+                        multiplier=row['multiplier'],as_of_ms=ts)
+        elif kind in ('AKD','AKDE','MKK'):
+            entries = row['entries']
+            require(isinstance(entries,list) and 1<=len(entries)<=500)
+            require(all(isinstance(x,list) and len(x)==2 and word(x[0]) and number(x[1]) for x in entries))
+            require(len({x[0] for x in entries})==len(entries))
+            if kind=='MKK':
+                require(all(x[1]>=0 for x in entries))
+            item['entries']=sorted(entries,key=lambda x:-abs(x[1]))[:10]
+        else:
+            require(word(row['title'],250) and word(row['event_id']))
+            item.update(title=row['title'],event_id=row['event_id'],topics=topics(row['title']))
+            for old in self.news:
+                if (old['symbol'],old['source'],old['kind'],old['event_id'])==(symbol,source,kind,row['event_id']):
+                    require(old==item)
+                    return old
+            self.news.append(item)
+            return item
+        old=self.latest.get(key)
+        require(not old or old==item or old['available_ms']<ts)
+        if kind=='financial' and old:
+            require(period>=old['period_ms'])
+        if kind=='candles' and old:
+            require(item['as_of']>=old['as_of'])
+        self.latest[key]=item
+        return item
+
+    def context(self,symbol,source,ts,max_age):
+        c=self.latest.get((symbol,'context'))
+        t=self.latest.get((symbol,'candles'))
+        if not c or not t or c['source']!=source or t['source']!=source or not c['continuous']:
+            return None
+        if not (0<=ts-c['available_ms']<=max_age and t['available_ms']<=ts and 0<=ts-t['as_of']<=7*DAY and t['atr']>0):
+            return None
+        return dict(c,atr=t['atr'])
+
+    def report(self,symbol,now):
+        out={'symbol':symbol,'provider_verified':False,'status':'BEKLE',
+             'reason':'Lisanslı akış doğrulanmadı','events':[]}
+        for kind in ('financial','candles','MKK','AKD','AKDE'):
+            row=self.latest.get((symbol,kind))
+            if not row:
+                continue
+            age=180*DAY if kind=='financial' else 7*DAY if kind in ('MKK','candles') else DAY
+            if not 0<=now-row.get('as_of',row['available_ms'])<=age:
+                continue
+            out[kind]=dict(row)
+            if kind=='financial':
+                peers=[v['margin'] for (s,k),v in self.latest.items() if k==kind and s!=symbol
+                       and v['sector']==row['sector'] and v['period_ms']==row['period_ms']
+                       and v['source']==row['source'] and 0<=now-v['available_ms']<=age]
+                out[kind]['peer_count']=len(peers)
+                if len(peers)>=3:
+                    out[kind]['median_margin']=median(peers)
+        events=(e for e in self.news if (e['symbol']==symbol or e['kind']=='ECONOMY')
+                and 0<=now-e['available_ms']<=30*DAY)
+        out['events']=sorted(events,key=lambda e:-e['available_ms'])[:10]
+        return out

@@ -92,3 +92,31 @@ class ScanContract(unittest.TestCase):
             self.assertEqual(len(result['samples']),60)
             self.assertEqual(result['samples'][0]['covered'],0)
             self.assertEqual(result['samples'][0]['universe_size'],1)
+
+    def test_research_permissions(self):
+        path='/internal/v1/research'
+        data=dict(kind='NEWS',symbol='ABC',source='UNIT',available_ms=int(time.time()*1000),event_id='x',title='Test')
+        self.assertEqual(self.request('POST',path,'client-test',data)[0],401)
+        self.assertEqual(self.request('GET','/v1/research/ABC','ingest-test')[0],401)
+        for invalid in [None,dict(data,source=''),dict(data,available_ms=True),dict(data,kind='other')]:
+            self.assertEqual(self.request('POST',path,'ingest-test',invalid)[0],422)
+        self.assertEqual(self.request('POST',path,'ingest-test',dict(data,verified=True))[0],202)
+        status,result=self.request('GET','/v1/research/ABC','client-test')
+        self.assertEqual(status,200)
+        self.assertEqual(result['status'],'BEKLE')
+        self.assertFalse(result['provider_verified'])
+
+    def test_join_depth(self):
+        base=dict(symbol='ABC',source='UNIT',exchange_ts_ms=int(time.time()*1000),
+                  session='S',status='LIVE',snapshot_id='A')
+        def part(i,n):
+            return dict(base,offset=i,bids=[dict(price=99-j,quantity=1) for j in range(i,i+n)],
+                        asks=[dict(price=100+j,quantity=1) for j in range(i,i+n)])
+        first,last=part(0,10),part(10,15)
+        for parts in ([first],[first,first],[first,dict(last,session='X')],[first,dict(last,snapshot_id='B')],
+                      [first,dict(last,source='OTHER')],[first,part(11,14)]):
+            self.assertEqual(self.request('POST','/internal/v1/depth-parts','ingest-test',parts)[0],422)
+        self.assertEqual(self.request('POST','/internal/v1/depth-parts','ingest-test',[last,first])[0],202)
+        status,data=self.request('GET','/v1/market/ABC','client-test')
+        self.assertEqual(status,200)
+        self.assertEqual(data['order_book']['bids'][24]['price'],75)

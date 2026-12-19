@@ -2,6 +2,7 @@ package com.kisiselborsa.asistani;
 
 import java.text.SimpleDateFormat;
 import java.util.Date;
+import java.util.Calendar;
 import java.util.Locale;
 import java.util.TimeZone;
 
@@ -19,9 +20,17 @@ public final class MarketDataRules {
 
     /** Rejects stale provider history rather than presenting an old close as a current quote. */
     public static boolean isFreshCompletedDailyCandle(long candleEpochSeconds, long nowEpochMillis) {
-        long ageMillis = nowEpochMillis - candleEpochSeconds * 1000L;
-        long maxAgeMillis = 10L * 24L * 60L * 60L * 1000L;
-        return ageMillis >= 0L && ageMillis <= maxAgeMillis
-                && isCompletedDailyCandle(candleEpochSeconds, nowEpochMillis);
+        // Without an exchange calendar a holiday gap is unavailable, never an assumed session.
+        if(candleEpochSeconds<=0 || candleEpochSeconds>=nowEpochMillis/1000) return false;
+        Calendar expected=Calendar.getInstance(TimeZone.getTimeZone("Europe/Istanbul"),Locale.US);
+        expected.setTimeInMillis(nowEpochMillis);
+        do {
+            expected.add(Calendar.DATE,-1);
+        } while(expected.get(Calendar.DAY_OF_WEEK)==Calendar.SUNDAY ||
+                expected.get(Calendar.DAY_OF_WEEK)==Calendar.SATURDAY);
+        Calendar bar=(Calendar)expected.clone();
+        bar.setTimeInMillis(candleEpochSeconds*1000);
+        return expected.get(Calendar.YEAR)==bar.get(Calendar.YEAR) &&
+                expected.get(Calendar.DAY_OF_YEAR)==bar.get(Calendar.DAY_OF_YEAR);
     }
 }

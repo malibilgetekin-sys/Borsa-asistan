@@ -19,3 +19,9 @@ class HttpSecurityTests(unittest.TestCase):
     def test_valid(self):
         self.assertEqual(self.handler(b'{"x":1}')._body(), {'x':1})
         self.assertTrue(self.handler(auth='Bearer secret')._authorized('secret'))
+
+    def test_truncated_request(self):
+        h=self.handler(b'{}')
+        h.headers['Content-Length']='7'
+        with self.assertRaises(ValidationError):
+            h._body()

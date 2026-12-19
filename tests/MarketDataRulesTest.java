@@ -17,6 +17,9 @@ public class MarketDataRulesTest {
     check("same Istanbul day is still forming", !MarketDataRules.isCompletedDailyCandle(at(2026,12,21,10,0)/1000,now));
     check("future dated candle is rejected", !MarketDataRules.isCompletedDailyCandle(at(2026,12,22,10,0)/1000,now));
     check("Istanbul midnight boundary is respected", !MarketDataRules.isCompletedDailyCandle(at(2026,12,21,0,5)/1000,at(2026,12,21,0,10)));
+    check("weekend candle rejected", !MarketDataRules.isFreshCompletedDailyCandle(at(2026,12,20,17,0)/1000,now));
+    check("missing weekday rejected", !MarketDataRules.isFreshCompletedDailyCandle(at(2026,12,17,17,0)/1000,now));
+    check("epoch overflow rejected", !MarketDataRules.isFreshCompletedDailyCandle(Long.MAX_VALUE,now));
     check("recent completed candle is accepted", MarketDataRules.isFreshCompletedDailyCandle(at(2026,12,18,17,0)/1000,now));
     check("stale candle older than ten days is rejected", !MarketDataRules.isFreshCompletedDailyCandle(at(2026,12,1,17,0)/1000,now));
     check("future candle is rejected by freshness check", !MarketDataRules.isFreshCompletedDailyCandle(at(2026,12,22,10,0)/1000,now));

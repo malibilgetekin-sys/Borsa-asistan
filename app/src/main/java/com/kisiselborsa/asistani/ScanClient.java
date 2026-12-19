@@ -16,8 +16,18 @@ public final class ScanClient {
     }
 
     public static String load(String origin, String token) throws Exception {
+        return load(origin,token,"scan/experimental");
+    }
+
+    public static URL route(String origin,String path) throws Exception {
+        if(!path.matches("scan/(history|experimental)|research/[A-Z0-9.]{2,20}|market/[A-Z0-9.]{2,20}"))
+            throw new IllegalArgumentException();
+        return new URL(endpoint(origin),"/v1/"+path);
+    }
+
+    public static String load(String origin,String token,String path) throws Exception {
         if(!token.matches("[!-~]{1,4096}")) throw new IllegalArgumentException();
-        HttpsURLConnection conn=(HttpsURLConnection)endpoint(origin).openConnection();
+        HttpsURLConnection conn=(HttpsURLConnection)route(origin,path).openConnection();
         conn.setInstanceFollowRedirects(false);
         conn.setUseCaches(false);
         conn.setConnectTimeout(5000);

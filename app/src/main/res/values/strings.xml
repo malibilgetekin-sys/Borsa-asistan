@@ -1,4 +1,8 @@
 <resources>
+    <string name="no_lot">Bu bütçeyle bir lot alınamıyor.</string>
+    <string name="risk_plan">Lot %1$d · Nakit %2$.2f TL\nStopta zarar %3$.2f TL · Hedefte kazanç %4$.2f TL\nNet getiri/risk %5$.2f</string>
+    <string name="invalid_plan">Bütçeyi, stop ve hedef sırasını ve maliyet sonrası getiriyi kontrol edin.</string>
+    <string name="query">Sunucudan getir</string>
     <string name="read_error">Portföy okunamadı.</string>
     <string name="loading">Veri durumu: Fiyatlar alınıyor…</string>
     <string name="result">Son kontrol: %1$s\nGüncellenen: %2$d · Başarısız: %3$d. Başarısız hisselerin eski/manuel fiyatı korunur, güncel kabul edilmez.</string>

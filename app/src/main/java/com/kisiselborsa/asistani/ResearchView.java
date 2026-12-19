@@ -1,0 +1,132 @@
+package com.kisiselborsa.asistani;
+
+import org.json.*;
+import java.text.SimpleDateFormat;
+import java.util.*;
+
+/** Read-only rendering of server snapshots. No price is copied to the portfolio. */
+public final class ResearchView {
+    private static String date(long stamp){
+        SimpleDateFormat format=new SimpleDateFormat("dd.MM.yyyy HH:mm:ss",Locale.US);
+        format.setTimeZone(TimeZone.getTimeZone("Europe/Istanbul"));
+        return format.format(new Date(stamp));
+    }
+
+    private static String amount(double value){
+        if(!Numbers.finite(value)) throw new IllegalArgumentException();
+        return String.format(new Locale("tr","TR"),"%,.2f",value);
+    }
+
+    public static String render(int mode,String symbol,JSONObject data) throws JSONException {
+        StringBuilder b=new StringBuilder("Deneysel kayıt · İstanbul saati · canlı veri doğrulanmadı\n");
+        if(mode==0) {
+            scan(data,b);
+            JSONArray changes=data.getJSONArray("reversals");
+            for(int i=0;i<changes.length();i++){
+                JSONObject row=changes.getJSONObject(i);
+                b.append("\n").append(row.getString("symbol")).append(" · baskı dönüşü ")
+                        .append("UP".equals(row.getString("direction"))?"↑":"↓");
+            }
+        } else if(mode==1){
+            JSONArray history=data.getJSONArray("samples");
+            if(history.length()==0) b.append("Kayıtlı tarama yok.");
+            for(int i=history.length()-1;i>=0;i--) scan(history.getJSONObject(i),b);
+        } else if(mode==2){
+            if(!symbol.equals(data.getString("symbol"))) throw new JSONException("symbol");
+            boolean verified=data.optBoolean("provider_verified",false);
+            b.append(symbol).append(" · ").append(verified?data.getString("status"):"BEKLE")
+                .append("\n").append(verified?data.getString("reason"):data.optBoolean("pending_review")?"Pozisyon için işlem teyidi bekleniyor.":"Doğrulanmış veri yetersiz.");
+            JSONObject reentry=data.optJSONObject("reentry");
+            if(verified && reentry!=null && reentry.optBoolean("eligible"))
+                b.append("\nYeniden giriş incelemesi · net getiri/risk ").append(amount(reentry.getDouble("reward_risk")));
+            if(data.optBoolean("provider_verified") && data.has("gross_reward_risk")){
+                b.append("\nOlumlu ölçüt ").append(data.getInt("positive_factors")).append("/5 · Risk ").append(data.getString("risk")).append(" · Brüt getiri/risk ")
+                    .append(amount(data.getDouble("gross_reward_risk"))).append("\nSenaryo stop / hedef ")
+                    .append(amount(data.getDouble("scenario_stop"))).append(" / ").append(amount(data.getDouble("scenario_target")));
+            }
+            JSONObject t=data.optJSONObject("candles"), f=data.optJSONObject("financial");
+            if(t!=null){
+                b.append("\n\n").append(t.getString("source")).append(" · ").append(date(t.getLong("as_of")))
+                    .append("\nSMA20 ").append(amount(t.getDouble("sma20"))).append(" · ATR14 ").append(amount(t.getDouble("atr")))
+                    .append("\nDestek / direnç ").append(amount(t.getDouble("support"))).append(" / ").append(amount(t.getDouble("resistance")))
+                    .append("\nMomentum %").append(amount(t.getDouble("momentum"))).append(" · Hacim ").append(amount(t.getDouble("volume_ratio"))).append("×");
+                if(t.getBoolean("failed_breakout")) b.append("\nKırılım kapanışta korunmadı.");
+                if(t.getBoolean("bottom_reversal")) b.append("\nHacimli destek dönüşü.");
+            } else b.append("\nGüncel mum serisi yok.");
+            if(f!=null){
+                b.append("\n\n").append(f.getString("sector")).append(" · ").append(f.getString("source"))
+                    .append("\nDönem ").append(date(f.getLong("period_ms"))).append("\nNet borç (TL) ").append(amount(f.getDouble("net_debt")))
+                    .append("\nSerbest nakit (TL) ").append(amount(f.getDouble("free_cash")))
+                    .append("\nNet marj %").append(amount(f.getDouble("margin")));
+                if(f.has("median_margin")) b.append(" · sektör medyanı %").append(amount(f.getDouble("median_margin")));
+            } else b.append("\nUygun finansal tablo yok.");
+            for(String kind:new String[]{"AKD","AKDE","MKK"}){
+                JSONObject row=data.optJSONObject(kind);
+                if(row==null) continue;
+                b.append("\n\n").append(kind).append(" · ").append(row.getString("source")).append(" · ").append(date(row.getLong("available_ms")));
+                JSONArray list=row.getJSONArray("entries");
+                for(int i=0;i<list.length();i++){
+                    JSONArray pair=list.getJSONArray(i);
+                    b.append("\n").append(pair.getString(0)).append("  ").append(amount(pair.getDouble(1))).append(" lot");
+                }
+            }
+            JSONArray events=data.getJSONArray("events");
+            for(int i=0;i<events.length();i++){
+                JSONObject e=events.getJSONObject(i);
+                b.append("\n\n").append(e.getString("kind")).append(" · ").append(e.getString("source"))
+                    .append(" · ").append(date(e.getLong("available_ms"))).append("\n").append(e.getString("title"));
+                JSONArray topics=e.optJSONArray("topics");
+                if(topics!=null && topics.length()>0) b.append("\nKonu · ").append(topics.join(", ").replace("\"",""));
+            }
+            JSONArray alerts=data.optJSONArray("alerts");
+            if(alerts!=null) for(int i=0;i<alerts.length();i++){
+                JSONObject e=alerts.getJSONObject(i);
+                b.append("\n").append(date(e.getLong("ts"))).append(" · ").append(e.getString("state"));
+            }
+        } else {
+            JSONObject book=data.optJSONObject("order_book");
+            if(book==null) return b.append("Güncel derinlik yok.").toString();
+            if(!symbol.equals(book.getString("symbol"))) throw new JSONException("symbol");
+            String source=book.getString("source");
+            b.append(symbol).append(" · ").append(source).append(" · ").append(date(book.getLong("exchange_ts_ms")));
+            b.append("\nLot · Alış  |  Satış · Lot");
+            for(int i=0;i<25;i++){
+                JSONObject bid=book.getJSONArray("bids").getJSONObject(i),ask=book.getJSONArray("asks").getJSONObject(i);
+                b.append("\n").append(bid.getDouble("quantity")).append(" · ").append(amount(bid.getDouble("price")))
+                    .append(" | ").append(amount(ask.getDouble("price"))).append(" · ").append(ask.getDouble("quantity"));
+            }
+            JSONArray trades=data.getJSONArray("recent_trades");
+            b.append("\n\nSon işlemler");
+            for(int i=trades.length()-1;i>=0;i--){
+                JSONObject trade=trades.getJSONObject(i);
+                if(!source.equals(trade.getString("source")) || !symbol.equals(trade.getString("symbol"))) continue;
+                b.append("\n").append(date(trade.getLong("exchange_ts_ms"))).append(" · ")
+                    .append(amount(trade.getDouble("price"))).append(" × ").append(trade.getDouble("quantity"));
+            }
+        }
+        return b.toString();
+    }
+
+    private static void scan(JSONObject data,StringBuilder b) throws JSONException {
+        b.append("\n").append(date(data.getLong("observed_ms"))).append(" · Yeterli veri ")
+            .append(data.getInt("covered")).append("/").append(data.getInt("universe_size"));
+        JSONObject candidates=data.optJSONObject("candidates");
+        if(candidates!=null){
+            for(String key:new String[]{"up","down"}){
+                JSONArray list=candidates.getJSONArray(key);
+                if(list.length()>0) b.append(key.equals("up")?"\nYükseliş incelemesi":"\nDüşüş incelemesi");
+                for(int i=0;i<list.length();i++) b.append(" · ").append(list.getJSONObject(i).getString("symbol"));
+            }
+        }
+        for(String side:new String[]{"buy_pressure","sell_pressure"}){
+            JSONArray rows=data.getJSONArray(side);
+            b.append(side.equals("buy_pressure")?"\nAlıcı baskısı":"\nSatıcı baskısı");
+            if(rows.length()==0) b.append(" · aday yok");
+            for(int i=0;i<Math.min(5,rows.length());i++){
+                JSONObject row=rows.getJSONObject(i);
+                b.append("\n").append(row.getString("symbol")).append("   ").append(amount(row.getDouble("pressure_score")));
+            }
+        }
+        b.append("\n");
+    }
+}

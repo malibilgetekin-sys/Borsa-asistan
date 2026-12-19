@@ -26,7 +26,7 @@ class SnapshotStore:
     def get(self, kind, symbol, now, max_age):
         with self.lock:
             row = self.db.execute('SELECT ts,payload FROM snapshots WHERE kind=? AND symbol=?',(kind,symbol)).fetchone()
-        if row is None or not -1000 <= now-row[0] <= max_age:
+        if row is None or not 0 <= now-row[0] <= max_age:
             return None
         return json.loads(row[1])
 

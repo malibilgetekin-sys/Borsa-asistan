@@ -8,6 +8,7 @@ class PositionState:
         self.db = sqlite3.connect(path)
         self.db.execute('CREATE TABLE IF NOT EXISTS positions(id TEXT PRIMARY KEY, symbol TEXT, stop TEXT, high TEXT, target TEXT, ts INTEGER, state TEXT)')
         self.db.execute("CREATE TABLE IF NOT EXISTS position_events(seq INTEGER PRIMARY KEY, id TEXT NOT NULL, ts INTEGER NOT NULL, state TEXT NOT NULL, UNIQUE(id,ts))")
+        self.db.execute("CREATE TABLE IF NOT EXISTS confirmed_exits(symbol TEXT PRIMARY KEY, ts INTEGER, price REAL, target REAL, stop REAL, lots INTEGER, buy REAL, sell REAL)")
         self.db.commit()
     def add(self, ident, symbol, stop, high, target):
         s,h,t = map(lambda x: Decimal(str(x)), (stop,high,target))
@@ -40,6 +41,23 @@ class PositionState:
                 if result is not None:
                     results.append((ident, result))
             return results
+    def confirm_exit(self, ident, ts, price, target, stop, lots, buy, sell):
+        """Explicit user confirmation only. A stop alarm never means a sale."""
+        from research import number
+        if not (type(ts) is int and type(lots) is int and 0<lots<10**15 and
+                all(number(x) for x in (price,target,stop,buy,sell)) and
+                price>0 and 0<stop<target and 0<=buy<1 and 0<=sell<1):
+            raise ValueError('invalid exit')
+        with self.db:
+            self.db.execute('BEGIN IMMEDIATE')
+            row=self.db.execute("SELECT symbol,ts FROM positions WHERE id=? AND state IN ('STOP','TARGET')",(ident,)).fetchone()
+            if not row or ts<row[1] or self.active_ids(row[0]):
+                raise ValueError('terminal position required')
+            if self.db.execute('SELECT 1 FROM confirmed_exits WHERE symbol=? AND ts>=?',(row[0],ts)).fetchone():
+                raise ValueError('duplicate or older exit')
+            self.db.execute('INSERT OR REPLACE INTO confirmed_exits VALUES(?,?,?,?,?,?,?,?)',
+                            (row[0],ts,price,target,stop,lots,buy,sell))
+
     def active_ids(self, symbol):
         return [row[0] for row in self.db.execute("SELECT id FROM positions WHERE symbol=? AND state NOT IN ('STOP','TARGET') ORDER BY id", (symbol,))]
 

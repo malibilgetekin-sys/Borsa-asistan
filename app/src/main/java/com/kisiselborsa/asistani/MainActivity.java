@@ -59,6 +59,7 @@ public class MainActivity extends Activity {
         dataStatus=text(buildSavedDataStatus(),13,false);
         root.addView(dataStatus);
         root.addView(button("Piyasa taraması · deneysel",this::scanDialog));
+        root.addView(button("Risk ve lot hesabı",this::riskDialog));
         root.addView(button("Finansal tablo hesaplayıcısı",this::financialDialog));
         root.addView(button("Portföy fiyatlarını internetten güncelle", this::updateAllQuotes));
         root.addView(text("Komisyon ayarları (oranı yüzde olarak gir)",16,true));
@@ -379,31 +380,31 @@ public class MainActivity extends Activity {
         form.addView(host);
         form.addView(secret);
         TextView view=text("Yalnızca kendi HTTPS sunucunuzu kullanın. Anahtar kaydedilmez.",14,false);
-        Button fetch=button("Baskı sıralamasını getir",()->{});
+        Spinner mode=new Spinner(this);
+        mode.setAdapter(new ArrayAdapter<String>(this,android.R.layout.simple_spinner_dropdown_item,
+                new String[]{"Baskı ve dönüşler","Tarama geçmişi","Hisse araştırması","Derinlik ve işlemler"}));
+        form.addView(mode);
+        EditText ticker=field("Hisse kodu (araştırma veya derinlik)",InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS);
+        form.addView(ticker);
+        Button fetch=new Button(this);
+        fetch.setText(R.string.query);
         fetch.setOnClickListener(v->{
             String origin=host.getText().toString().trim(), token=secret.getText().toString();
+            int selected=mode.getSelectedItemPosition();
+            String symbol=ticker.getText().toString().trim().toUpperCase(Locale.ROOT);
+            if(selected>=2 && !symbol.matches("[A-Z0-9.]{2,20}")){
+                ticker.setError("Hisse kodu gerekli");
+                return;
+            }
+            String path=new String[]{"scan/experimental","scan/history","research/"+symbol,"market/"+symbol}[selected];
             secret.setText("");
             fetch.setEnabled(false);
             view.setText(R.string.waiting);
             executor.execute(()->{
                 try {
-                    JSONObject data=new JSONObject(ScanClient.load(origin,token));
-                    long stamp=data.getLong("observed_ms");
-                    StringBuilder body=new StringBuilder("Deneysel · kaynak doğrulanmadı · işlem sinyali değildir\n");
-                    body.append(android.text.format.DateFormat.format("dd.MM HH:mm:ss",stamp))
-                        .append(" · Yeterli veri ").append(data.getInt("covered"))
-                        .append("/").append(data.getInt("universe_size")).append(" sembol");
-                    for(String side:new String[]{"buy_pressure","sell_pressure"}){
-                        JSONArray rows=data.getJSONArray(side);
-                        body.append(side.equals("buy_pressure")?"\nAlıcı baskısı":"\nSatıcı baskısı");
-                        if(rows.length()==0) body.append(" · aday yok");
-                        for(int i=0;i<Math.min(5,rows.length());i++){
-                            JSONObject row=rows.getJSONObject(i);
-                            body.append("\n").append(row.getString("symbol")).append("   ")
-                                .append(row.getDouble("pressure_score"));
-                        }
-                    }
-                    main.post(()->view.setText(body.toString()));
+                    JSONObject data=new JSONObject(ScanClient.load(origin,token,path));
+                    String body=ResearchView.render(selected,symbol,data);
+                    main.post(()->view.setText(body));
                 } catch(Exception e){
                     main.post(()->view.setText(R.string.scan_error));
                 } finally {main.post(()->fetch.setEnabled(true));}
@@ -448,5 +449,30 @@ public class MainActivity extends Activity {
         }));
         form.addView(view);
         showForm("Finansal tablo hesaplayıcısı",form);
+    }
+    private void riskDialog(){
+        LinearLayout form=new LinearLayout(this);
+        form.setOrientation(LinearLayout.VERTICAL);
+        form.addView(text("Manuel senaryo · Kayıtlı komisyonlar uygulanır. Açılış boşluğu veya likidite eksikliği zararı artırabilir.",14,false));
+        String[] labels={"Kullanılabilir nakit (TL)","Risk bütçesi (TL)","Alış fiyatı","Stop","Hedef","Her yönde kayma (%)"};
+        EditText[] fields=new EditText[labels.length];
+        for(int i=0;i<fields.length;i++){
+            fields[i]=field(labels[i],InputType.TYPE_CLASS_NUMBER|InputType.TYPE_NUMBER_FLAG_DECIMAL);
+            form.addView(fields[i]);
+        }
+        TextView view=text("",15,true);
+        form.addView(button("Senaryoyu hesapla",()->{
+            try{
+                double[] x=new double[fields.length];
+                for(int i=0;i<x.length;i++) x[i]=number(fields[i].getText().toString());
+                SharedPreferences pref=getSharedPreferences(PREF,0);
+                RiskPlan r=new RiskPlan(x[0],x[1],x[2],x[3],x[4],
+                    pref.getFloat("buyFeeRate",0),pref.getFloat("sellFeeRate",0),x[5]/100);
+                if(r.lots==0) view.setText(R.string.no_lot);
+                else view.setText(getString(R.string.risk_plan,r.lots,r.requiredCash,r.risk,r.reward,r.ratio));
+            }catch(IllegalArgumentException ex){view.setText(R.string.invalid_plan);}
+        }));
+        form.addView(view);
+        showForm("Risk ve lot hesabı",form);
     }
 }

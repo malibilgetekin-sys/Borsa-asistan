@@ -40,6 +40,7 @@ jobs:
           gradle assembleDebug lintDebug
 
       - name: APK dosyasını yükle
+        if: github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch'
         uses: actions/upload-artifact@v4
         with:
           name: Borsa-Asistani-APK

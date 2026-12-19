@@ -18,6 +18,9 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 from storage import SnapshotStore
 from combined_scan import scan
+from research import Research
+from depth import assemble
+from analysis_service import AnalysisService
 
 SYMBOL_RE = re.compile(r"^[A-Z0-9.]{2,20}$")
 MAX_BODY = 256 * 1024
@@ -33,7 +36,9 @@ _store = SnapshotStore(os.getenv("SNAPSHOT_DB", ":memory:"))
 _quotes: dict[str, dict[str, Any]] = {}
 _books: dict[str, dict[str, Any]] = {}
 _trades: dict[str, list[dict[str, Any]]] = {}
-_position_pipeline = None  # Explicitly configured by a trusted provider adapter.
+_research = Research()
+_analysis = AnalysisService(_research, os.getenv('POSITION_DB'))
+_position_pipeline = _analysis
 _counters = {"quotes_received": 0, "books_received": 0, "trades_received": 0, "rejected": 0}
 
 
@@ -45,13 +50,16 @@ def current_scan():
     universe = {s.strip().upper() for s in os.getenv("BIST_SYMBOLS", "").split(",")
                 if SYMBOL_RE.fullmatch(s.strip().upper())}
     with _lock:
-        return scan(_quotes, _books, _trades, int(time.time()*1000), MAX_AGE_MS, universe)
+        now=int(time.time()*1000)
+        result=scan(_quotes,_books,_trades,now,MAX_AGE_MS,universe)
+        result['candidates']=_analysis.shortlist(universe,_quotes,_books,_trades,now,MAX_AGE_MS)
+        return result
 
 
 def record_scan():
     result = current_scan()
     sample = {k: result[k] for k in ("observed_ms", "covered", "universe_size",
-                                      "buy_pressure", "sell_pressure", "provider_verified")}
+                                      "buy_pressure", "sell_pressure", "provider_verified", "candidates")}
     with _lock:
         _history.append(sample)
 
@@ -81,6 +89,8 @@ def accept_quote(payload):
 def _number(value: Any, field: str, *, positive: bool = False, nonnegative: bool = False) -> float:
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         raise ValidationError(f"{field} must be numeric")
+    if abs(value)>10**18:
+        raise ValidationError("number out of range")
     value = float(value)
     if value != value or value in (float("inf"), float("-inf")):
         raise ValidationError(f"{field} must be finite")
@@ -108,7 +118,7 @@ def _timestamps(payload: dict[str, Any]) -> tuple[int, int]:
     if isinstance(received_ts, bool) or not isinstance(received_ts, int):
         raise ValidationError("received_ts_ms must be an integer")
     now = int(time.time() * 1000)
-    if exchange_ts > now + 1000 or received_ts > now + 1000:
+    if exchange_ts > now or received_ts > now + 1000:
         raise ValidationError("future timestamp")
     if now - exchange_ts > MAX_AGE_MS:
         raise ValidationError("stale market data")
@@ -219,10 +229,10 @@ class Handler(BaseHTTPRequestHandler):
 
     def log_message(self, fmt: str, *args: Any) -> None:
         # Never log request bodies, tokens, or raw market payloads.
-        print("%s - %s" % (self.address_string(), fmt % args))
+        return
 
     def _json(self, status: int, data: Any) -> None:
-        body = json.dumps(data, separators=(",", ":")).encode("utf-8")
+        body = json.dumps(data, allow_nan=False, separators=(",", ":")).encode("utf-8")
         self.send_response(status)
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
@@ -244,9 +254,11 @@ class Handler(BaseHTTPRequestHandler):
         if length <= 0 or length > MAX_BODY:
             raise ValidationError("body size out of range")
         raw = self.rfile.read(length)
+        if len(raw) != length:
+            raise ValidationError("truncated request")
         try:
             return json.loads(raw.decode("utf-8"), object_pairs_hook=_unique_object, parse_constant=_reject_constant)
-        except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        except (ValueError, RecursionError) as exc:
             raise ValidationError("invalid JSON") from exc
 
     def do_GET(self) -> None:  # noqa: N802
@@ -255,6 +267,13 @@ class Handler(BaseHTTPRequestHandler):
             return
         if not self._authorized(CLIENT_TOKEN):
             self._json(401, {"error": "unauthorized"})
+            return
+        match = re.fullmatch(r"/v1/research/([A-Za-z0-9.]{2,20})", self.path)
+        if match:
+            with _lock:
+                result = _analysis.report(match.group(1).upper(), _quotes, _books, _trades,
+                                          int(time.time()*1000), MAX_AGE_MS)
+            self._json(200, result)
             return
         if self.path == "/v1/status":
             with _lock:
@@ -293,10 +312,22 @@ class Handler(BaseHTTPRequestHandler):
             with _lock:
                 if self.path == "/internal/v1/quote":
                     value = accept_quote(payload)
-                elif self.path == "/internal/v1/order-book":
+                elif self.path == "/internal/v1/research":
+                    try:
+                        payload["symbol"] = _symbol(payload["symbol"])
+                        value = _research.ingest(payload, int(time.time()*1000))
+                    except (KeyError, ValueError, TypeError, ArithmeticError) as exc:
+                        raise ValidationError("invalid research record") from exc
+                elif self.path in ("/internal/v1/order-book","/internal/v1/depth-parts"):
+                    if self.path.endswith('/depth-parts'):
+                        try:
+                            payload=assemble(payload)
+                        except ValueError as exc:
+                            raise ValidationError("incomplete or mixed depth snapshot") from exc
                     value = validate_book(payload)
                     if not _store.put("book", value):
                         raise ValidationError("out-of-order order book")
+                    _analysis.remember_book(value,_books.get(value["symbol"]))
                     _books[value["symbol"]] = value
                     _counters["books_received"] += 1
                 elif self.path == "/internal/v1/trade":
@@ -318,6 +349,7 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def main() -> None:
+    os.umask(0o077)
     if not CLIENT_TOKEN or not INGEST_TOKEN:
         raise SystemExit("CLIENT_API_TOKEN and INGEST_API_TOKEN must be set; refusing insecure startup")
     if CLIENT_TOKEN == INGEST_TOKEN:
