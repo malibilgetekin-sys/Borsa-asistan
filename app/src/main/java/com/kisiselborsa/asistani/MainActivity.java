@@ -1,0 +1,452 @@
+package com.kisiselborsa.asistani;
+
+import android.app.*;
+import android.os.*;
+import android.graphics.Typeface;
+import android.view.*;
+import android.widget.*;
+import android.text.InputType;
+import android.content.*;
+import org.json.*;
+import java.util.*;
+import java.net.*;
+import java.io.*;
+import java.util.concurrent.*;
+
+public class MainActivity extends Activity {
+    private final String PREF="portfolio", KEY="items";
+    private JSONArray items;
+    private LinearLayout list;
+    private TextView summary, dataStatus;
+    private EditText code, lot, cost, price;
+    private final ExecutorService executor = Executors.newSingleThreadExecutor();
+    private volatile boolean updatingQuotes;
+    private final Handler main = new Handler(Looper.getMainLooper());
+    private int dp(float v){ return (int)(v*getResources().getDisplayMetrics().density); }
+
+    public void onCreate(Bundle b){
+        super.onCreate(b);
+        getWindow().setStatusBarColor(0xFF124B38);
+        getWindow().setNavigationBarColor(0xFF124B38);
+        load();
+        draw();
+    }
+    private void load(){
+        try { items=new JSONArray(getSharedPreferences(PREF,0).getString(KEY,"[]")); }
+        catch(Exception e){items=new JSONArray();}
+    }
+    private void save(){
+        getSharedPreferences(PREF,0).edit().putString(KEY,items.toString()).apply();
+    }
+    private TextView text(String s,int size,boolean bold){
+        TextView t=new TextView(this); t.setText(s); t.setTextSize(size);
+        if(bold)t.setTypeface(null,Typeface.BOLD);
+        t.setTextColor(0xFF18231F); t.setPadding(0,dp(6),0,dp(6)); return t;
+    }
+    private Button button(String label, Runnable action){
+        Button b=new Button(this); b.setText(label);
+        b.setOnClickListener(v->action.run()); return b;
+    }
+    private void draw(){
+        ScrollView scroll=new ScrollView(this);
+        LinearLayout root=new LinearLayout(this); root.setOrientation(LinearLayout.VERTICAL);
+        root.setPadding(dp(18),dp(18),dp(18),dp(24));
+        root.setBackgroundColor(0xFFF5F7F6); scroll.addView(root);
+        root.addView(text("Mehmet Ali BIST Intelligence",24,true));
+        root.addView(text("Portföy ve gecikmeli piyasa verisi · 1.4 geliştirme",14,false));
+        summary=text("",16,true); summary.setPadding(dp(12),dp(12),dp(12),dp(12));
+        summary.setBackgroundColor(0xFFE2EEE8); root.addView(summary);
+        dataStatus=text(buildSavedDataStatus(),13,false);
+        root.addView(dataStatus);
+        root.addView(button("Piyasa taraması · deneysel",this::scanDialog));
+        root.addView(button("Finansal tablo hesaplayıcısı",this::financialDialog));
+        root.addView(button("Portföy fiyatlarını internetten güncelle", this::updateAllQuotes));
+        root.addView(text("Komisyon ayarları (oranı yüzde olarak gir)",16,true));
+        EditText buyFee=field("Alış komisyonu % (ör. 0,09)",InputType.TYPE_CLASS_NUMBER|InputType.TYPE_NUMBER_FLAG_DECIMAL);
+        EditText sellFee=field("Satış komisyonu % (ör. 0,09)",InputType.TYPE_CLASS_NUMBER|InputType.TYPE_NUMBER_FLAG_DECIMAL);
+        float savedBuy=getSharedPreferences(PREF,0).getFloat("buyFeeRate",0f);
+        float savedSell=getSharedPreferences(PREF,0).getFloat("sellFeeRate",0f);
+        buyFee.setText(String.format(Locale.US,"%.4f",savedBuy*100));
+        sellFee.setText(String.format(Locale.US,"%.4f",savedSell*100));
+        root.addView(buyFee); root.addView(sellFee);
+        root.addView(button("Komisyon oranlarını kaydet",()->{
+            try{
+                double br=buyFee.getText().toString().trim().isEmpty()?0:number(buyFee.getText().toString())/100.0;
+                double sr=sellFee.getText().toString().trim().isEmpty()?0:number(sellFee.getText().toString())/100.0;
+                if(br<0||sr<0||br>0.1||sr>0.1)throw new Exception();
+                getSharedPreferences(PREF,0).edit().putFloat("buyFeeRate",(float)br).putFloat("sellFeeRate",(float)sr).apply();
+                refresh(); Toast.makeText(this,"Komisyon oranları kaydedildi.",Toast.LENGTH_SHORT).show();
+            }catch(Exception ex){Toast.makeText(this,"Komisyon oranını yüzde olarak kontrol et.",Toast.LENGTH_LONG).show();}
+        }));
+        root.addView(text("Hisse ekle / güncelle (aynı hisseye yeni lot girersen ağırlıklı ortalama maliyet hesaplanır)",18,true));
+        code=field("Hisse kodu (ör. THYAO)", InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+        code.setRawInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+        code.setShowSoftInputOnFocus(true);
+        lot=field("Lot adedi", InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL);
+        cost=field("Birim maliyet (TL)", InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL);
+        price=field("Güncel fiyat (TL) — istersen elle gir", InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL);
+        root.addView(code); root.addView(lot); root.addView(cost); root.addView(price);
+        root.addView(button("Portföye kaydet", this::addItem));
+        root.addView(text("Portföyüm",19,true));
+        list=new LinearLayout(this); list.setOrientation(LinearLayout.VERTICAL); root.addView(list);
+        root.addView(text("Veri notu: Ücretsiz kaynak üzerinden yaklaşık/gecikmeli fiyat denenir. Veri her zaman bulunmayabilir veya gecikebilir; emir kararı için aracı kurum ekranını kontrol et. Bu uygulama henüz tüm BIST hisselerini taramaz.",13,false));
+        setContentView(scroll); refresh();
+    }
+    private EditText field(String hint, int inputType){
+        EditText e=new EditText(this); e.setSingleLine(true); e.setHint(hint);
+        e.setInputType(inputType); e.setFocusableInTouchMode(true); return e;
+    }
+    private double number(String s){
+        double n=Double.parseDouble(s.trim().replace(",","."));
+        if(!Numbers.finite(n) || Math.abs(n)>1e12) throw new IllegalArgumentException();
+        return n;
+    }
+    private void addItem(){
+        if(updatingQuotes){Toast.makeText(this,"Fiyat güncellemesi bitince portföyü değiştirebilirsin.",Toast.LENGTH_SHORT).show();return;}
+        try {
+            String c=code.getText().toString().trim().toUpperCase(Locale.ROOT);
+            double l=number(lot.getText().toString()), co=number(cost.getText().toString());
+            String ps=price.getText().toString().trim();
+            double p=ps.isEmpty()?0:number(ps);
+            if(c.isEmpty()||!c.matches("[A-Z0-9.]{3,12}")||l<=0||l!=Math.rint(l)||co<=0||p<0)throw new Exception();
+            JSONObject o=new JSONObject(); o.put("code",c);o.put("lot",l);o.put("cost",co);o.put("price",p);
+            o.put("quoteStatus",p>0?"manual_unverified":"awaiting_quote");
+            o.put("priceSource",p>0?"manual":"none");
+            int found=-1;
+            for(int i=0;i<items.length();i++)if(items.getJSONObject(i).getString("code").equals(c))found=i;
+            if(found>=0){
+                JSONObject old=items.getJSONObject(found);
+                double oldLot=old.optDouble("lot",0), oldCost=old.optDouble("cost",0);
+                double totalLot=oldLot+l;
+                double weightedCost=PortfolioMath.average(oldLot,oldCost,l,co);
+                o.put("lot",totalLot);
+                o.put("cost",weightedCost);
+                double oldPrice=old.optDouble("price",0);
+                o.put("price",p>0?p:oldPrice);
+                if(p<=0){
+                    o.put("quoteStatus",old.optString("quoteStatus",oldPrice>0?"manual_unverified":"awaiting_quote"));
+                    o.put("priceSource",old.optString("priceSource",oldPrice>0?"manual":"none"));
+                }
+                if(p<=0){
+                    for(String k:new String[]{"metrics","asOf","quoteEpochSeconds","change","sma20","rsi14","macd","macdSignal","macdHistogram","support","resistance"})
+                        if(old.has(k))o.put(k,old.opt(k));
+                }
+                items.put(found,o);
+            } else items.put(o);
+            save(); code.setText("");lot.setText("");cost.setText("");price.setText("");refresh();
+        }catch(Exception e){Toast.makeText(this,"Hisse kodu, lot, maliyet ve fiyat bilgilerini kontrol et. Fiyatı boş bırakabilirsin.",Toast.LENGTH_LONG).show();}
+    }
+    private void updateAllQuotes(){
+        if(updatingQuotes)return;
+        if(items.length()==0){Toast.makeText(this,"Önce portföye hisse ekle.",Toast.LENGTH_SHORT).show();return;}
+        final JSONArray snapshot;
+        try { snapshot=new JSONArray(items.toString()); }
+        catch(JSONException ex){dataStatus.setText(R.string.read_error);return;}
+        updatingQuotes=true;
+        dataStatus.setText(R.string.loading);
+        refresh();
+        executor.execute(()->{
+            int ok=0, fail=0;
+            for(int i=0;i<snapshot.length();i++){
+                if(Thread.currentThread().isInterrupted()) return;
+                try{
+                    JSONObject item=snapshot.getJSONObject(i);
+                    Quote q=fetchQuote(item.getString("code"));
+                    item.put("price",q.price);
+                    item.put("quoteStatus","delayed_verified");
+                    item.put("priceSource","Yahoo Finance chart");
+                    item.put("asOf",q.asOf);
+                    item.put("quoteEpochSeconds",q.quoteEpochSeconds);
+                    item.put("metrics",q.metrics);
+                    item.put("change",q.changePercent);
+                    item.put("sma20",q.sma20);
+                    item.put("rsi14",q.rsi14);
+                    if(Numbers.finite(q.macd)){item.put("macd",q.macd);item.put("macdSignal",q.macdSignal);item.put("macdHistogram",q.macdHistogram);}else{item.remove("macd");item.remove("macdSignal");item.remove("macdHistogram");}
+                    item.put("support",q.support);
+                    item.put("resistance",q.resistance);
+                    ok++;
+                }catch(Exception e){
+                    fail++;
+                    try{
+                        JSONObject failed=snapshot.getJSONObject(i);
+                        failed.put("quoteStatus","unavailable");
+                        for(String k:new String[]{"change","sma20","rsi14","macd","macdSignal","macdHistogram","support","resistance"}) failed.remove(k);
+                    }catch(Exception ignored){}
+                }
+            }
+
+            final int good=ok, bad=fail;
+            main.post(()->{
+                if(isDestroyed() || isFinishing()) return;
+                items=snapshot;
+                save();
+                updatingQuotes=false;
+                refresh();
+                dataStatus.setText(getString(R.string.result,
+                    new java.text.SimpleDateFormat("dd.MM.yyyy HH:mm",new Locale("tr","TR")).format(new Date()),good,bad));
+                Toast.makeText(this,good+" güncellendi · "+bad+" başarısız",Toast.LENGTH_LONG).show();
+            });
+        });
+    }
+    private static class Quote {
+        String metrics;
+        double price, changePercent, sma20, rsi14, macd, macdSignal, macdHistogram, support, resistance;
+        String asOf;
+        long quoteEpochSeconds;
+    }
+    private static double barValue(JSONObject bars,String key,int index,int size){
+        JSONArray values=bars.optJSONArray(key);
+        return values!=null && values.length()==size ? values.optDouble(index) : Double.NaN;
+    }
+    private Quote fetchQuote(String symbol) throws Exception {
+        String ticker=URLEncoder.encode(symbol.toUpperCase(Locale.ROOT)+".IS","UTF-8");
+        long period2=System.currentTimeMillis()/1000L, period1=period2-120L*24*60*60;
+        URL url=new URL("https://query1.finance.yahoo.com/v8/finance/chart/"+ticker+
+                "?period1="+period1+"&period2="+period2+"&interval=1d");
+        HttpURLConnection con=(HttpURLConnection)url.openConnection();
+        con.setRequestMethod("GET"); con.setConnectTimeout(12000); con.setReadTimeout(12000);
+        con.setRequestProperty("User-Agent","Mozilla/5.0 (Android) BorsaAsistani/2.0");
+        con.setRequestProperty("Accept","application/json");
+        try{
+            int status=con.getResponseCode();
+            InputStream in=status>=200&&status<300?con.getInputStream():con.getErrorStream();
+            if(in==null)throw new IOException("HTTP "+status);
+            ByteArrayOutputStream out=new ByteArrayOutputStream();
+            byte[] buf=new byte[4096]; int n; while((n=in.read(buf))!=-1){
+                if(out.size()+n>2000000) throw new IOException("Yanıt çok büyük");
+                out.write(buf,0,n);
+            }
+            String body=new String(out.toByteArray(),"UTF-8");
+            if(status<200||status>=300)throw new IOException("Veri sağlayıcı HTTP "+status);
+            JSONObject chart=new JSONObject(body).getJSONObject("chart");
+            if(chart.isNull("result"))throw new IOException("Hisse verisi bulunamadı");
+            JSONObject result=chart.getJSONArray("result").getJSONObject(0);
+            JSONObject meta=result.getJSONObject("meta");
+            if(!(symbol+".IS").equalsIgnoreCase(meta.optString("symbol")) ||
+                    !"TRY".equals(meta.optString("currency"))) throw new IOException("Sembol veya para birimi farklı");
+            JSONObject bars=result.getJSONObject("indicators").getJSONArray("quote").getJSONObject(0);
+            JSONArray closes=bars.getJSONArray("close");
+            JSONArray ts=result.optJSONArray("timestamp");
+            if(ts==null || ts.length()==0) throw new IOException("Mum tarihleri bulunamadı");
+            // Yalnızca İstanbul takviminde bugünden önceki günlük mumları kullan.
+            // Seans sürerken oluşan gün içi mum, kapanış gibi RSI/MACD hesabına girmez.
+            ArrayList<Double> vals=new ArrayList<>();
+            long lastCompletedTimestamp=-1L;
+            ArrayList<Long> times=new ArrayList<>();
+            ArrayList<Double> opens=new ArrayList<>();
+            ArrayList<Double> highs=new ArrayList<>(), lows=new ArrayList<>(), volumes=new ArrayList<>();
+            if(ts.length()!=closes.length()) throw new IOException("Mum dizileri uyumsuz");
+            long previous=0;
+            for(int i=0;i<ts.length();i++){
+                long stamp=ts.getLong(i);
+                if(stamp<=previous || stamp>period2) throw new IOException("Mum sırası geçersiz");
+                previous=stamp;
+                if(!MarketDataRules.isCompletedDailyCandle(stamp,period2*1000)) continue;
+                double close=closes.optDouble(i);
+                if(!Numbers.finite(close)||close<=0) throw new IOException("Eksik kapanış");
+                lastCompletedTimestamp=stamp;
+                vals.add(close);
+                times.add(stamp*1000L);
+                opens.add(barValue(bars,"open",i,ts.length()));
+                highs.add(barValue(bars,"high",i,ts.length()));
+                lows.add(barValue(bars,"low",i,ts.length()));
+                volumes.add(barValue(bars,"volume",i,ts.length()));
+            }
+            if(vals.size()<2 || !MarketDataRules.isFreshCompletedDailyCandle(lastCompletedTimestamp,period2*1000))
+                throw new IOException("Güncel kapanış yok");
+            Quote q=new Quote();
+            q.price=vals.get(vals.size()-1);
+            q.metrics=TechnicalIndicators.summary(highs,lows,vals,volumes);
+            try {
+                BacktestEngine.Result r=BreakoutStudy.run(times,opens,highs,lows,vals,volumes);
+                q.metrics+="\n"+BreakoutStudy.describe(r,times.size());
+            } catch(IllegalArgumentException missing){
+                q.metrics+="\nGeçmiş test için yeterli ve tutarlı mum yok.";
+            }
+            double prev=vals.size()>1?vals.get(vals.size()-2):q.price;
+            q.changePercent=prev==0?0:(q.price-prev)/prev*100.0;
+            int start=Math.max(0,vals.size()-20); double lo=Double.MAX_VALUE, hi=-Double.MAX_VALUE;
+            for(int i=start;i<vals.size();i++){double v=vals.get(i);lo=Math.min(lo,v);hi=Math.max(hi,v);}
+            double sma=TechnicalIndicators.sma(vals,20); q.sma20=Numbers.finite(sma)?sma:-1; q.support=lo; q.resistance=hi;
+            double rsi=TechnicalIndicators.rsi(vals,14); q.rsi14=Numbers.finite(rsi)?rsi:-1;
+            double[] m=TechnicalIndicators.macd(vals); q.macd=m[0]; q.macdSignal=m[1]; q.macdHistogram=m[2];
+            java.text.SimpleDateFormat asOfFmt=new java.text.SimpleDateFormat("dd.MM.yyyy",new Locale("tr","TR"));
+            asOfFmt.setTimeZone(java.util.TimeZone.getTimeZone("Europe/Istanbul"));
+            q.asOf=asOfFmt.format(new Date(lastCompletedTimestamp*1000L));
+            q.quoteEpochSeconds=lastCompletedTimestamp;
+            if(!Numbers.finite(q.price)||q.price<=0)throw new IOException("Geçersiz kapanış fiyatı");
+            return q;
+        }finally{con.disconnect();}
+    }
+    private double calculateRsi(ArrayList<Double> a){
+        return TechnicalIndicators.rsi(a,14);
+    }
+    private boolean isCurrentVerifiedQuote(JSONObject o){
+        if(o==null || !"delayed_verified".equals(o.optString("quoteStatus",""))) return false;
+        long stamp=o.optLong("quoteEpochSeconds",0L);
+        return stamp>0L && MarketDataRules.isFreshCompletedDailyCandle(stamp,System.currentTimeMillis());
+    }
+    private String buildSavedDataStatus(){
+        int verified=0, manual=0, stale=0;
+        for(int i=0;i<items.length();i++){
+            JSONObject o=items.optJSONObject(i); if(o==null)continue;
+            String st=o.optString("quoteStatus","manual_unverified");
+            if(isCurrentVerifiedQuote(o))verified++;
+            else if("unavailable".equals(st) || "delayed_verified".equals(st))stale++;
+            else manual++;
+        }
+        return "Kayıtlı fiyat durumu: "+verified+" gecikmeli kaynaktan doğrulanmış, "+manual+" manuel/bekleyen, "+stale+" güncellemesi başarısız. Eski fiyatlar güncel olmayabilir.";
+    }
+    private void refresh(){
+        if(list==null)return;
+        list.removeAllViews();
+        double verifiedValue=0, verifiedBasis=0, unverifiedBasis=0, unverifiedLots=0;
+        for(int i=0;i<items.length();i++){
+            try{
+                final int ix=i; JSONObject o=items.getJSONObject(i);
+                double l=o.getDouble("lot"),c=o.getDouble("cost"),p=o.optDouble("price",0),v=l*p,b=l*c;
+                String quoteStatus=o.optString("quoteStatus","manual_unverified");
+                boolean verified=isCurrentVerifiedQuote(o) && p>0 && Numbers.finite(v) && b>0 && Numbers.finite(b);
+                if(verified){ verifiedValue+=v; verifiedBasis+=b; }
+                else { unverifiedBasis+=b; unverifiedLots+=l; }
+                LinearLayout card=new LinearLayout(this);card.setOrientation(LinearLayout.VERTICAL);
+                card.setPadding(dp(10),dp(8),dp(10),dp(8));card.setBackgroundColor(0xFFFFFFFF);
+                card.addView(text(o.getString("code")+" · "+String.format(Locale.US,"%.0f lot",l),16,true));
+                double buyFeeRate=getSharedPreferences(PREF,0).getFloat("buyFeeRate",0f);
+                double sellFeeRate=getSharedPreferences(PREF,0).getFloat("sellFeeRate",0f);
+                if(c>0) card.addView(text(String.format(Locale.US,"Komisyonlu başabaş ≈ %.4f TL",PortfolioMath.breakEven(c,buyFeeRate,sellFeeRate)),14,true));
+                String priceLabel=verified?String.format(Locale.US,"%.2f TL",p):
+                        (p>0?String.format(Locale.US,"%.2f TL (doğrulanmamış)",p):"Henüz fiyat yok");
+                if(verified){
+                    double grossPL=v-b;
+                    double estimatedNetPL=(v-(v*sellFeeRate))-(b+(b*buyFeeRate));
+                    double plPct=b>0?(grossPL/b)*100.0:0;
+                    card.addView(text(String.format(Locale.US,"Ort. maliyet %.2f TL | Son kapanış %.2f TL\nBrüt K/Z: %+.2f TL (%+.2f%%)\nKomisyon tahmini sonrası net K/Z: %+.2f TL",c,p,grossPL,plPct,estimatedNetPL),14,false));
+                }else{
+                    card.addView(text(String.format(Locale.US,"Ort. maliyet %.2f TL | Fiyat: %s\nK/Z hesaplanmadı — güvenilir ve güncel fiyat doğrulanmadı.",c,priceLabel),14,false));
+                }
+                String quoteLabel;
+                if(verified) quoteLabel="Kaynak: Yahoo Finance · son tamamlanmış günlük kapanış (gecikmeli)";
+                else if("delayed_verified".equals(quoteStatus)) quoteLabel="UYARI: Kayıtlı fiyatın tarihi eski veya doğrulanamıyor; yeniden güncelle. K/Z hesabına katılmıyor.";
+                else if("unavailable".equals(quoteStatus)) quoteLabel="UYARI: Son fiyat güncellemesi başarısız; kayıtlı fiyat eski olabilir ve göstergeler geçersiz sayılır.";
+                else if("manual_unverified".equals(quoteStatus)) quoteLabel="UYARI: Manuel fiyat · internetten doğrulanmadı; K/Z hesabına katılmaz.";
+                else quoteLabel="Fiyat bekliyor · internetten henüz doğrulanmadı.";
+                card.addView(text(quoteLabel,12,false));
+                if(verified && o.has("rsi14")){
+                    double rsi=o.optDouble("rsi14",-1);
+                    String rsiText=rsi<0?"RSI(14): Yetersiz veri":String.format(Locale.US,"RSI(14): %.1f",rsi);
+                    double sma=o.optDouble("sma20",-1);
+                    String smaText=sma<0?"SMA20: Yetersiz veri":String.format(Locale.US,"SMA20: %.2f",sma);
+                    String macdText=o.has("macd")?String.format(Locale.US,"MACD: %.3f | Sinyal: %.3f | Histogram: %+.3f",o.optDouble("macd"),o.optDouble("macdSignal"),o.optDouble("macdHistogram")):"MACD: Yetersiz veri";
+                    card.addView(text(String.format(Locale.US,"Günlük değişim: %+.2f%% | %s\n%s | Son en fazla 20 kapanış min.: %.2f / maks.: %.2f\n%s",o.optDouble("change"),rsiText,smaText,o.optDouble("support"),o.optDouble("resistance"),macdText),13,false));
+                    if(o.has("metrics")) card.addView(text(o.getString("metrics"),13,false));
+                    card.addView(text("Son günlük veri tarihi: "+o.optString("asOf","") ,12,false));
+                }
+                Button del=new Button(this);del.setText(R.string.delete_item);
+                del.setEnabled(!updatingQuotes);
+                del.setOnClickListener(vw->{if(updatingQuotes)return;
+                    new AlertDialog.Builder(this).setMessage(o.optString("code")+" portföyden silinsin mi?")
+                        .setNegativeButton("Vazgeç",null)
+                        .setPositiveButton("Sil",(dialog,which)->{
+                            if(!updatingQuotes){items.remove(ix);save();refresh();}
+                        }).show();});card.addView(del);
+                list.addView(card);
+            }catch(Exception ignored){}
+        }
+        if(verifiedBasis==0){
+            summary.setText(items.length()==0?"Portföy boş":"Güncel kapanış yok · değer ve K/Z hesaplanmadı");
+            return;
+        }
+        double pl=verifiedValue-verifiedBasis;
+        double buyFeeRate=getSharedPreferences(PREF,0).getFloat("buyFeeRate",0f);
+        double sellFeeRate=getSharedPreferences(PREF,0).getFloat("sellFeeRate",0f);
+        double netPL=(verifiedValue-(verifiedValue*sellFeeRate))-(verifiedBasis+(verifiedBasis*buyFeeRate));
+        summary.setText(String.format(Locale.US,
+                "Doğrulanmış gecikmeli fiyatlı portföy değeri: %.2f TL\nDoğrulanmış hisselerin maliyeti: %.2f TL\nBrüt K/Z: %+.2f TL\nKomisyon tahmini sonrası net K/Z: %+.2f TL\n\nFiyatı doğrulanmamış / güncellemesi başarısız: %.0f lot · %.2f TL maliyet (toplama dahil değil)",
+                verifiedValue,verifiedBasis,pl,netPL,unverifiedLots,unverifiedBasis));
+    }
+    @Override protected void onResume(){
+        super.onResume();
+        if(!updatingQuotes){refresh();dataStatus.setText(buildSavedDataStatus());}
+    }
+    @Override protected void onDestroy(){super.onDestroy();executor.shutdownNow();}
+    private void scanDialog(){
+        LinearLayout form=new LinearLayout(this);
+        form.setOrientation(LinearLayout.VERTICAL);
+        EditText host=field("https://sunucu",InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_URI);
+        EditText secret=field("İstemci erişim anahtarı",InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        secret.setSaveEnabled(false);
+        form.addView(host);
+        form.addView(secret);
+        TextView view=text("Yalnızca kendi HTTPS sunucunuzu kullanın. Anahtar kaydedilmez.",14,false);
+        Button fetch=button("Baskı sıralamasını getir",()->{});
+        fetch.setOnClickListener(v->{
+            String origin=host.getText().toString().trim(), token=secret.getText().toString();
+            secret.setText("");
+            fetch.setEnabled(false);
+            view.setText(R.string.waiting);
+            executor.execute(()->{
+                try {
+                    JSONObject data=new JSONObject(ScanClient.load(origin,token));
+                    long stamp=data.getLong("observed_ms");
+                    StringBuilder body=new StringBuilder("Deneysel · kaynak doğrulanmadı · işlem sinyali değildir\n");
+                    body.append(android.text.format.DateFormat.format("dd.MM HH:mm:ss",stamp))
+                        .append(" · Yeterli veri ").append(data.getInt("covered"))
+                        .append("/").append(data.getInt("universe_size")).append(" sembol");
+                    for(String side:new String[]{"buy_pressure","sell_pressure"}){
+                        JSONArray rows=data.getJSONArray(side);
+                        body.append(side.equals("buy_pressure")?"\nAlıcı baskısı":"\nSatıcı baskısı");
+                        if(rows.length()==0) body.append(" · aday yok");
+                        for(int i=0;i<Math.min(5,rows.length());i++){
+                            JSONObject row=rows.getJSONObject(i);
+                            body.append("\n").append(row.getString("symbol")).append("   ")
+                                .append(row.getDouble("pressure_score"));
+                        }
+                    }
+                    main.post(()->view.setText(body.toString()));
+                } catch(Exception e){
+                    main.post(()->view.setText(R.string.scan_error));
+                } finally {main.post(()->fetch.setEnabled(true));}
+            });
+        });
+        form.addView(fetch);
+        form.addView(view);
+        showForm("Piyasa taraması",form);
+    }
+
+    private void showForm(String title, LinearLayout form){
+        ScrollView scroll=new ScrollView(this);
+        scroll.addView(form);
+        new AlertDialog.Builder(this).setTitle(title).setView(scroll).setNegativeButton("Kapat",null).show();
+    }
+
+    private void financialDialog(){
+        LinearLayout form=new LinearLayout(this);
+        form.setOrientation(LinearLayout.VERTICAL);
+        form.addView(text("Aynı dönem ve aynı para birimiyle girin. Veriler kaydedilmez.",14,false));
+        String[] labels={"Kısa vadeli borç","Uzun vadeli borç","Nakit ve benzerleri","Faaliyet nakit akışı","Yatırım harcaması (pozitif)","Net kâr / zarar"};
+        EditText[] fields=new EditText[labels.length];
+        for(int i=0;i<labels.length;i++){
+            fields[i]=field(labels[i],InputType.TYPE_CLASS_NUMBER|InputType.TYPE_NUMBER_FLAG_DECIMAL|InputType.TYPE_NUMBER_FLAG_SIGNED);
+            form.addView(fields[i]);
+        }
+        TextView view=text("",15,true);
+        form.addView(button("Hesapla",()->{
+            try{
+                double[] values=new double[fields.length];
+                for(int i=0;i<fields.length;i++){
+                    values[i]=number(fields[i].getText().toString());
+                    if((i<3||i==4)&&values[i]<0) throw new IllegalArgumentException();
+                }
+                FinancialAnalysisEngine.Input x=new FinancialAnalysisEngine.Input();
+                x.shortTermDebt=values[0]; x.longTermDebt=values[1]; x.cashAndEquivalents=values[2];
+                x.operatingCashFlow=values[3]; x.capex=values[4]; x.netIncome=values[5];
+                FinancialAnalysisEngine.Result result=FinancialAnalysisEngine.analyze(x);
+                view.setText(getString(R.string.financial,result.netDebt,result.freeCashFlow,
+                    result.cashFlowAndProfitDiverge?"\nKâr ve faaliyet nakit akışı ayrışıyor.":""));
+            }catch(Exception e){view.setText(R.string.invalid);}
+        }));
+        form.addView(view);
+        showForm("Finansal tablo hesaplayıcısı",form);
+    }
+}

@@ -1,0 +1,10 @@
+<resources>
+    <string name="read_error">Portföy okunamadı.</string>
+    <string name="loading">Veri durumu: Fiyatlar alınıyor…</string>
+    <string name="result">Son kontrol: %1$s\nGüncellenen: %2$d · Başarısız: %3$d. Başarısız hisselerin eski/manuel fiyatı korunur, güncel kabul edilmez.</string>
+    <string name="delete_item">Sil</string>
+    <string name="waiting">Sorgulanıyor…</string>
+    <string name="scan_error">Sonuç alınamadı. Sunucu adresini, bağlantıyı ve anahtarı kontrol edin.</string>
+    <string name="financial">Net borç %1$.2f\nSerbest nakit akışı %2$.2f%3$s</string>
+    <string name="invalid">Tüm tutarları kontrol edin.</string>
+</resources>

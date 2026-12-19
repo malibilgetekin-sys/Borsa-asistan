@@ -5,6 +5,11 @@ on:
   push:
     branches:
       - main
+      - 'develop/**'
+  pull_request:
+
+permissions:
+  contents: read
 
 jobs:
   build:
@@ -14,31 +19,30 @@ jobs:
       - name: Kaynak kodu al
         uses: actions/checkout@v4
 
-      - name: ZIP dosyasını aç
-        run: |
-          mkdir source
-          ZIP="./BIST_ASISTAN_ANDROID_PROJE_YENI(1).zip"
-          unzip -q "$ZIP" -d source
-          echo "PROJECT_DIR=$(dirname "$(find source -name settings.gradle | head -n 1)")" >> $GITHUB_ENV
-
       - name: Java 17 kur
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: 17
 
+      - uses: android-actions/setup-android@v3
+      - run: sdkmanager "platforms;android-35" "build-tools;34.0.0"
+
       - name: Gradle kur
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: 8.7
 
+      - name: Python ve Java testleri
+        run: bash check.sh
+
       - name: APK oluştur
         run: |
-          cd "$PROJECT_DIR"
-          gradle assembleDebug
+          gradle assembleDebug lintDebug
 
       - name: APK dosyasını yükle
         uses: actions/upload-artifact@v4
         with:
           name: Borsa-Asistani-APK
-          path: source/**/app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+          path: app/build/outputs/apk/debug/*.apk

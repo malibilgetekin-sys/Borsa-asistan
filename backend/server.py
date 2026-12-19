@@ -1,0 +1,336 @@
+#!/usr/bin/env python3
+"""Small, dependency-free authenticated market-data gateway.
+
+This is an integration boundary, not a Matriks connector. A licensed provider
+adapter must authenticate to Matriks, decode its official protobuf messages,
+then POST normalized events to the private ingest endpoints.
+"""
+from __future__ import annotations
+
+from collections import deque
+import hmac
+import json
+import os
+import re
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from typing import Any
+from storage import SnapshotStore
+from combined_scan import scan
+
+SYMBOL_RE = re.compile(r"^[A-Z0-9.]{2,20}$")
+MAX_BODY = 256 * 1024
+MAX_AGE_MS = int(os.getenv("MAX_MARKET_DATA_AGE_MS", "3000"))
+CLIENT_TOKEN = os.getenv("CLIENT_API_TOKEN", "")
+INGEST_TOKEN = os.getenv("INGEST_API_TOKEN", "")
+HOST = os.getenv("HOST", "127.0.0.1")
+PORT = int(os.getenv("PORT", "8080"))
+
+_lock = threading.RLock()
+# Disk retention is opt-in pending provider licensing.
+_store = SnapshotStore(os.getenv("SNAPSHOT_DB", ":memory:"))
+_quotes: dict[str, dict[str, Any]] = {}
+_books: dict[str, dict[str, Any]] = {}
+_trades: dict[str, list[dict[str, Any]]] = {}
+_position_pipeline = None  # Explicitly configured by a trusted provider adapter.
+_counters = {"quotes_received": 0, "books_received": 0, "trades_received": 0, "rejected": 0}
+
+
+# Optional, bounded RAM history of experimental pressure, never executable orders.
+_history = deque(maxlen=60)
+
+
+def current_scan():
+    universe = {s.strip().upper() for s in os.getenv("BIST_SYMBOLS", "").split(",")
+                if SYMBOL_RE.fullmatch(s.strip().upper())}
+    with _lock:
+        return scan(_quotes, _books, _trades, int(time.time()*1000), MAX_AGE_MS, universe)
+
+
+def record_scan():
+    result = current_scan()
+    sample = {k: result[k] for k in ("observed_ms", "covered", "universe_size",
+                                      "buy_pressure", "sell_pressure", "provider_verified")}
+    with _lock:
+        _history.append(sample)
+
+
+def periodic_scan(interval):
+    while True:
+        record_scan()
+        time.sleep(interval)
+
+
+class ValidationError(ValueError):
+    pass
+
+
+def accept_quote(payload):
+    """Called under gateway lock; retry identical quotes if monitoring failed."""
+    value = validate_quote(payload)
+    if not _store.put("quote", value):
+        raise ValidationError("out-of-order or conflicting quote")
+    _quotes[value["symbol"]] = value
+    _counters["quotes_received"] += 1
+    if _position_pipeline is not None:
+        _position_pipeline.on_quote(value, int(time.time()*1000), MAX_AGE_MS)
+    return value
+
+
+def _number(value: Any, field: str, *, positive: bool = False, nonnegative: bool = False) -> float:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise ValidationError(f"{field} must be numeric")
+    value = float(value)
+    if value != value or value in (float("inf"), float("-inf")):
+        raise ValidationError(f"{field} must be finite")
+    if positive and value <= 0:
+        raise ValidationError(f"{field} must be positive")
+    if nonnegative and value < 0:
+        raise ValidationError(f"{field} must be nonnegative")
+    return value
+
+
+def _symbol(value: Any) -> str:
+    if not isinstance(value, str):
+        raise ValidationError("symbol must be text")
+    symbol = value.strip().upper()
+    if not SYMBOL_RE.fullmatch(symbol):
+        raise ValidationError("invalid symbol")
+    return symbol
+
+
+def _timestamps(payload: dict[str, Any]) -> tuple[int, int]:
+    exchange_ts = payload.get("exchange_ts_ms")
+    received_ts = payload.get("received_ts_ms", int(time.time() * 1000))
+    if isinstance(exchange_ts, bool) or not isinstance(exchange_ts, int):
+        raise ValidationError("exchange_ts_ms must be an integer")
+    if isinstance(received_ts, bool) or not isinstance(received_ts, int):
+        raise ValidationError("received_ts_ms must be an integer")
+    now = int(time.time() * 1000)
+    if exchange_ts > now + 1000 or received_ts > now + 1000:
+        raise ValidationError("future timestamp")
+    if now - exchange_ts > MAX_AGE_MS:
+        raise ValidationError("stale market data")
+    if abs(received_ts - now) > 60_000:
+        raise ValidationError("invalid receive timestamp")
+    if exchange_ts > received_ts + 1000:
+        raise ValidationError("exchange timestamp is later than receive timestamp")
+    return exchange_ts, received_ts
+
+
+def _source(payload):
+    value = payload.get("source", "UNVERIFIED")
+    if not isinstance(value, str) or not value.strip() or len(value)>40 or value!=value.strip():
+        raise ValidationError("invalid source")
+    return value
+
+
+def validate_quote(payload: Any) -> dict[str, Any]:
+    if not isinstance(payload, dict):
+        raise ValidationError("quote must be an object")
+    symbol = _symbol(payload.get("symbol"))
+    if payload.get("status") != "LIVE":
+        raise ValidationError("only LIVE quotes are accepted")
+    exchange_ts, received_ts = _timestamps(payload)
+    last = _number(payload.get("last"), "last", positive=True)
+    bid = _number(payload.get("bid"), "bid", nonnegative=True)
+    ask = _number(payload.get("ask"), "ask", nonnegative=True)
+    volume = _number(payload.get("volume"), "volume", nonnegative=True)
+    if bid and ask and bid > ask:
+        raise ValidationError("crossed best bid/ask")
+    if bid and ask and (ask - bid) / ((ask + bid) / 2) > 0.10:
+        raise ValidationError("spread exceeds 10 percent safety ceiling")
+    return {"symbol": symbol, "status": "LIVE", "last": last, "bid": bid, "ask": ask,
+            "volume": volume, "exchange_ts_ms": exchange_ts, "received_ts_ms": received_ts,
+            "source": _source(payload)}
+
+
+def validate_book(payload: Any) -> dict[str, Any]:
+    if not isinstance(payload, dict):
+        raise ValidationError("order book must be an object")
+    symbol = _symbol(payload.get("symbol"))
+    if payload.get("status") != "LIVE":
+        raise ValidationError("only LIVE order books are accepted")
+    exchange_ts, received_ts = _timestamps(payload)
+    bids, asks = payload.get("bids"), payload.get("asks")
+    if not isinstance(bids, list) or not isinstance(asks, list) or len(bids) < 25 or len(asks) < 25:
+        raise ValidationError("both sides must contain at least 25 levels")
+    def side(levels: list[Any], is_bid: bool) -> list[dict[str, float]]:
+        result = []
+        previous = None
+        for item in levels[:25]:
+            if not isinstance(item, dict):
+                raise ValidationError("invalid book level")
+            price = _number(item.get("price"), "level price", positive=True)
+            quantity = _number(item.get("quantity"), "level quantity", positive=True)
+            if previous is not None and ((is_bid and price >= previous) or (not is_bid and price <= previous)):
+                raise ValidationError("book levels are not strictly ordered")
+            previous = price
+            result.append({"price": price, "quantity": quantity})
+        return result
+    bid_levels, ask_levels = side(bids, True), side(asks, False)
+    if bid_levels[0]["price"] >= ask_levels[0]["price"]:
+        raise ValidationError("crossed order book")
+    return {"symbol": symbol, "status": "LIVE", "bids": bid_levels, "asks": ask_levels,
+            "exchange_ts_ms": exchange_ts, "received_ts_ms": received_ts,
+            "source": _source(payload)}
+
+
+def _execution_id(value):
+    if value is None: return None
+    if not isinstance(value, str) or not value.strip() or len(value)>128:
+        raise ValidationError("invalid execution_id")
+    return value
+
+
+def validate_trade(payload: Any) -> dict[str, Any]:
+    if not isinstance(payload, dict):
+        raise ValidationError("trade must be an object")
+    symbol = _symbol(payload.get("symbol"))
+    if payload.get("status") != "LIVE":
+        raise ValidationError("only LIVE trades are accepted")
+    exchange_ts, received_ts = _timestamps(payload)
+    side = payload.get("aggressor_side", "UNKNOWN")
+    if side not in ("BUY", "SELL", "UNKNOWN"):
+        raise ValidationError("invalid aggressor_side")
+    return {"symbol": symbol, "status": "LIVE",
+            "price": _number(payload.get("price"), "price", positive=True),
+            "quantity": _number(payload.get("quantity"), "quantity", positive=True),
+            "execution_id": _execution_id(payload.get("execution_id")),
+            "aggressor_side": side, "exchange_ts_ms": exchange_ts,
+            "received_ts_ms": received_ts, "source": _source(payload)}
+
+
+def _unique_object(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValidationError("duplicate JSON key")
+        result[key] = value
+    return result
+
+def _reject_constant(value):
+    raise ValidationError("non-finite JSON constant")
+
+
+class Handler(BaseHTTPRequestHandler):
+    server_version = "BISTAssistantGateway/0.1"
+
+    def log_message(self, fmt: str, *args: Any) -> None:
+        # Never log request bodies, tokens, or raw market payloads.
+        print("%s - %s" % (self.address_string(), fmt % args))
+
+    def _json(self, status: int, data: Any) -> None:
+        body = json.dumps(data, separators=(",", ":")).encode("utf-8")
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _authorized(self, expected: str) -> bool:
+        supplied = self.headers.get("Authorization", "")
+        if not expected:
+            return False
+        return hmac.compare_digest(supplied.encode("utf-8"), ("Bearer " + expected).encode("utf-8"))
+
+    def _body(self) -> Any:
+        try:
+            length = int(self.headers.get("Content-Length", "0"))
+        except ValueError as exc:
+            raise ValidationError("invalid content length") from exc
+        if length <= 0 or length > MAX_BODY:
+            raise ValidationError("body size out of range")
+        raw = self.rfile.read(length)
+        try:
+            return json.loads(raw.decode("utf-8"), object_pairs_hook=_unique_object, parse_constant=_reject_constant)
+        except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+            raise ValidationError("invalid JSON") from exc
+
+    def do_GET(self) -> None:  # noqa: N802
+        if self.path == "/health":
+            self._json(200, {"status": "ok", "service": "bist-assistant-gateway"})
+            return
+        if not self._authorized(CLIENT_TOKEN):
+            self._json(401, {"error": "unauthorized"})
+            return
+        if self.path == "/v1/status":
+            with _lock:
+                self._json(200, {"provider_connected": False,
+                                 "provider_note": "Matriks credentials and protobuf schemas are not configured",
+                                 "quotes": len(_quotes), "order_books": len(_books),
+                                 "trades_symbols": len(_trades), "counters": dict(_counters)})
+            return
+        if self.path == "/v1/scan/history":
+            with _lock:
+                history = list(_history)
+            self._json(200, {"experimental": True, "samples": history})
+            return
+        if self.path == "/v1/scan/experimental":
+            result = current_scan()
+            self._json(200, result)
+            return
+        match = re.fullmatch(r"/v1/market/([A-Za-z0-9.]{2,20})", self.path)
+        if match:
+            symbol = match.group(1).upper()
+            with _lock:
+                now = int(time.time() * 1000)
+                result = {"quote": _store.get("quote", symbol, now, MAX_AGE_MS),
+                          "order_book": _store.get("book", symbol, now, MAX_AGE_MS),
+                          "recent_trades": [t for t in _trades.get(symbol, []) if 0 <= now-t["exchange_ts_ms"] <= MAX_AGE_MS][-100:]}
+            self._json(200, result)
+            return
+        self._json(404, {"error": "not_found"})
+
+    def do_POST(self) -> None:  # noqa: N802
+        if not self._authorized(INGEST_TOKEN):
+            self._json(401, {"error": "unauthorized"})
+            return
+        try:
+            payload = self._body()
+            with _lock:
+                if self.path == "/internal/v1/quote":
+                    value = accept_quote(payload)
+                elif self.path == "/internal/v1/order-book":
+                    value = validate_book(payload)
+                    if not _store.put("book", value):
+                        raise ValidationError("out-of-order order book")
+                    _books[value["symbol"]] = value
+                    _counters["books_received"] += 1
+                elif self.path == "/internal/v1/trade":
+                    value = validate_trade(payload)
+                    bucket = _trades.setdefault(value["symbol"], [])
+                    bucket.append(value)
+                    del bucket[:-1000]
+                    _counters["trades_received"] += 1
+                else:
+                    self._json(404, {"error": "not_found"})
+                    return
+            self._json(202, {"accepted": True, "symbol": value["symbol"]})
+        except ValidationError as exc:
+            with _lock:
+                _counters["rejected"] += 1
+            self._json(422, {"error": str(exc)})
+        except Exception:
+            self._json(500, {"error": "internal_error"})
+
+
+def main() -> None:
+    if not CLIENT_TOKEN or not INGEST_TOKEN:
+        raise SystemExit("CLIENT_API_TOKEN and INGEST_API_TOKEN must be set; refusing insecure startup")
+    if CLIENT_TOKEN == INGEST_TOKEN:
+        raise SystemExit("Client and ingest credentials must differ")
+    interval = int(os.getenv("SCAN_INTERVAL_SECONDS", "0"))
+    if interval < 0 or (interval and not os.getenv("BIST_SYMBOLS", "").strip()):
+        raise SystemExit("Check SCAN_INTERVAL_SECONDS and BIST_SYMBOLS")
+    httpd = ThreadingHTTPServer((HOST, PORT), Handler)
+    print(f"BIST Assistant gateway listening on {HOST}:{PORT}")
+    if interval:
+        threading.Thread(target=periodic_scan, args=(interval,), daemon=True).start()
+    httpd.serve_forever()
+
+
+if __name__ == "__main__":
+    main()
