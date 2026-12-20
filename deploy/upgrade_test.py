@@ -24,6 +24,7 @@ class Update(unittest.TestCase):
             port = s.getsockname()[1]
         env = dict(PORT=str(port), CLIENT_API_TOKEN='c'*40, INGEST_API_TOKEN='i'*40)
         entry = next(self.base.glob('*/entry.py'))
+        (entry.parent/'share/research.json').write_text(u.json.dumps(dict(updated_ms=u.time.time_ns()//1000000,rows=[],pending=[],rejected=0)))
         for count in [575,576]:
             env['BIST_SYMBOLS'] = ','.join('S'+str(i) for i in range(count))
             proc = subprocess.Popen([sys.executable,'-B',entry],env=env,cwd=self.base)
@@ -67,6 +68,16 @@ class Update(unittest.TestCase):
         with patch.object(u,'inspect_units',side_effect=[{'kap.timer'},set(),{'kap.timer'}]), patch.object(u,'probe',side_effect=[old]+[good]*3+[old]*3),patch.object(u,'restart'):
             with self.assertRaisesRegex(RuntimeError,'geri yüklendi'):
                 u.activate(self.drop,self.config,self.tag,123)
+            self.assertFalse(self.drop.exists())
+
+    def test_worker_failure_reverts_both_units(self):
+        unit = self.base/'worker.service'
+        def health(port):
+            return dict(release=self.tag,scan_ok=True,universe=576) if self.drop.exists() else dict(status='ok')
+        with patch.object(u,'inspect_units',return_value=set()),patch.object(u,'probe',side_effect=health),patch.object(u,'restart'),patch.object(u,'system',side_effect=[RuntimeError(),None,None]):
+            with self.assertRaisesRegex(RuntimeError,'geri yüklendi'):
+                u.activate(self.drop,self.config,self.tag,123,worker=(unit,u.worker_config(self.base)))
+            self.assertFalse(unit.exists())
             self.assertFalse(self.drop.exists())
 
     def test_success(self):

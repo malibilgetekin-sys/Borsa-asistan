@@ -8,6 +8,7 @@ then POST normalized events to the private ingest endpoints.
 from __future__ import annotations
 
 from collections import deque
+from pathlib import Path
 import push
 import feed
 import forinvest
@@ -338,6 +339,56 @@ def accept_record(record):
         return value
 
 
+_published = {}
+_fi_previews = {}
+
+
+def load_export():
+    now = time.time_ns()//1000000
+    symbols = set(feed.universe(now)[0])
+    data = json.loads(Path(os.environ['FI_EXPORT']).read_bytes())
+    if not 0 <= now-data['updated_ms'] <= 300000:
+        raise ValueError('ForInvest aktarımı eski')
+    fresh = Research()
+    for row in data['rows']:
+        if row['symbol'] in symbols and row['kind'] in ('financial','custody'):
+            fresh.ingest(row, now)
+    with _lock:
+        _fi_previews.clear()
+        _fi_previews.update({s:v for s,v in data.get('previews',{}).items() if s in symbols})
+        for key, prior in _published.items():
+            if key not in fresh.latest and _research.latest.get(key) is prior:
+                del _research.latest[key]
+        _published.clear()
+        for row in data['rows']:
+            key = row['symbol'], row['kind']
+            if key not in fresh.latest:
+                continue
+            try:
+                _published[key] = _research.ingest(row, now)
+            except ValueError:
+                _collector.status['errors'] += 1
+        _collector.status.update(last_cycle_ms=now, universe=len(symbols),
+            accepted=len(_published), metadata_pending=len(symbols.intersection(data['pending'])),
+            financial=sum(k[1]=='financial' for k in _published), rejected=data['rejected'],
+            export_ms=data['updated_ms'], export_ok=True)
+
+
+def follow_export(stop):
+    while not stop.wait(30):
+        try:
+            load_export()
+        except (OSError, ValueError, KeyError, TypeError, ArithmeticError):
+            with _lock:
+                for key, prior in _published.items():
+                    if _research.latest.get(key) is prior:
+                        del _research.latest[key]
+                _published.clear()
+                _fi_previews.clear()
+                _collector.status.update(accepted=0, financial=0, export_ok=False)
+                _collector.status['errors'] += 1
+
+
 def run_adapter(adapter,stop,batch_size):
     def accept(record):
         if accept_record(record) is None:
@@ -429,6 +480,8 @@ class Handler(BaseHTTPRequestHandler):
             with _lock:
                 result = _analysis.report(match.group(1).upper(), _quotes, _books, _trades,
                                           int(time.time()*1000), MAX_AGE_MS)
+                if match.group(1).upper() in _fi_previews:
+                    result['unverified_statement'] = _fi_previews[match.group(1).upper()]
             self._json(200, result)
             return
         if self.path == "/v1/opportunities":
@@ -534,6 +587,8 @@ def main() -> None:
         raise SystemExit("Generate distinct tokens of at least 32 characters")
     if _analysis.db:
         PositionState(_analysis.db).close()
+    if os.getenv("FI_EXPORT"):
+        load_export()
     if os.getenv("BIST_RELEASE"):
         initial_count = len(feed.universe(int(time.time()*1000))[0])
         if initial_count != 576 or not scan_cycle():
@@ -543,7 +598,9 @@ def main() -> None:
         httpd.initial_count = initial_count
     print(f"BIST Assistant gateway listening on {HOST}:{PORT}")
     stop=threading.Event()
-    if os.getenv('FI_TOKEN_FILE') or os.getenv('FI_CACHE'):
+    if os.getenv('FI_EXPORT'):
+        threading.Thread(target=follow_export,args=(stop,),daemon=True).start()
+    elif os.getenv('FI_TOKEN_FILE') or os.getenv('FI_CACHE'):
         threading.Thread(target=_collector.run,args=(stop,feed.universe,accept_record),daemon=True).start()
     if interval:
         threading.Thread(target=periodic_scan, args=(interval,stop), daemon=True).start()

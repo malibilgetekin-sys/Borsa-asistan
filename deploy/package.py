@@ -10,6 +10,7 @@ target.parent.mkdir(exist_ok=True)
 with tempfile.TemporaryDirectory(dir=target.parent) as tmp:
     stage = Path(tmp)
     files = {'upgrade.py': root/'deploy/upgrade.py', 'KURULUM.md': root/'deploy/KURULUM.md'}
+    files['__main__.py'] = root/'deploy/zip_entry.py'
     for p in (root/'backend').glob('*.py'):
         if not p.name.startswith('test_') and p.name != 'contract_test.py':
             files['backend/'+p.name] = p

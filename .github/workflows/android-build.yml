@@ -35,6 +35,10 @@ jobs:
       - name: Python ve Java testleri
         run: bash check.sh
 
+      - name: Linux izin sınırı testi
+        if: github.event_name == 'push'
+        run: cd backend && sudo /usr/bin/python3 -B -m unittest test_fi_export.ExportTest.test_linux_boundary
+
       - name: İzole kurulum ve geri yükleme
         run: python3 -B deploy/install_test.py
 

@@ -6,6 +6,8 @@ import json
 import os
 from pathlib import Path
 import re
+import pwd
+import grp
 import signal
 import subprocess
 import sys
@@ -81,7 +83,7 @@ def stage(source, root):
     (release/'backend').mkdir(mode=0o755)
     for line in manifest.decode().splitlines():
         digest, name = line.split('  ')
-        require(re.fullmatch(r'backend/[a-z0-9_]+\.py|upgrade\.py|KURULUM\.md', name), 'Paket yolu hatalı')
+        require(re.fullmatch(r'backend/[a-z0-9_]+\.py|upgrade\.py|__main__\.py|KURULUM\.md', name), 'Paket yolu hatalı')
         data = (source/name).read_bytes()
         require(hashlib.sha256(data).hexdigest() == digest, 'Paket bütünlüğü hatalı')
         (release/name).write_bytes(data)
@@ -96,20 +98,51 @@ env.setdefault('BIST_EXPECTED_COUNT', '576')
 if env['BIST_EXPECTED_COUNT'] != '576':
     raise SystemExit('BIST_EXPECTED_COUNT')
 env.setdefault('SCAN_INTERVAL_SECONDS', '2')
-base = '/opt/bist/forinvest-test/'
-if not env.get('FI_TOKEN_FILE') and not env.get('FI_CACHE') and os.path.isdir(base+'research_raw'):
-    env['FI_CACHE'] = base+'research_raw'
-if env.get('FI_CACHE'):
-    if not os.access(env['FI_CACHE'], os.R_OK | os.X_OK):
-        raise SystemExit('FI_CACHE')
-    env.setdefault('FI_BATCH', '576')
-if os.path.isfile(base+'metadata.json'):
-    env.setdefault('FI_METADATA', base+'metadata.json')
+for key in ('FI_CACHE','FI_TOKEN_FILE','FI_METADATA'):
+    env.pop(key, None)
+env['FI_EXPORT'] = {str(release/'share/research.json')!r}
 runpy.run_path(sys.path[0]+'/server.py', run_name='__main__')
 """)
     release.chmod(0o755)
-    config = HEADER + f'[Service]\nBindReadOnlyPaths={release}/entry.py:{BASE}/server.py\n'.encode()
+    share = release/'share'
+    share.mkdir(mode=0o750)
+    if os.geteuid()==0:
+        os.chown(share, 0, pwd.getpwnam('bist').pw_gid)
+    unit = 'bist576-export-'+release.name+'.service'
+    config = HEADER + f"""[Unit]
+Wants={unit}
+After={unit}
+[Service]
+BindReadOnlyPaths={release}/entry.py:{BASE}/server.py
+InaccessiblePaths=-/opt/bist/forinvest-test
+""".encode()
     return tag, config
+
+
+def worker_config(release):
+    cmd = f'/usr/bin/python3 -I -B {release}/backend/fi_export.py {release}/share/research.json'
+    return HEADER + f"""[Unit]
+Description=BIST filtered research export
+StopWhenUnneeded=yes
+PartOf=bist-gateway.service
+[Service]
+Type=exec
+User=root
+ExecStartPre={cmd} --once
+ExecStart={cmd}
+Restart=on-failure
+RestartSec=30
+UMask=0077
+NoNewPrivileges=yes
+PrivateNetwork=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectHome=yes
+ProtectSystem=strict
+ReadWritePaths={release}/share
+CapabilityBoundingSet=CAP_CHOWN CAP_DAC_READ_SEARCH
+RestrictAddressFamilies=AF_UNIX
+""".encode()
 
 
 def atomic(path, data):
@@ -129,7 +162,7 @@ def restart():
     system('restart', GATE)
 
 
-def activate(drop, config, tag, port, timeout=35):
+def activate(drop, config, tag, port, timeout=35, worker=None):
     old = drop.read_bytes() if drop.exists() else None
     require(old is None or old.startswith(HEADER), 'Bilinmeyen systemd ayarı')
     before = inspect_units()
@@ -157,13 +190,21 @@ def activate(drop, config, tag, port, timeout=35):
         raise RuntimeError('Ağ geçidi sağlık kontrolü başarısız')
 
     try:
+        if worker:
+            atomic(worker[0], worker[1])
         atomic(drop, config)
         restart()
         verify(tag)
+        if worker:
+            system('is-active', '--quiet', worker[0].name)
     except BaseException:
         try:
             atomic(drop, old)
             restart()
+            if worker:
+                system('stop',worker[0].name)
+                worker[0].unlink(missing_ok=True)
+                system('daemon-reload')
             verify(baseline.get('release'))
         except BaseException as exc:
             raise RuntimeError('Geri yükleme doğrulanamadı. bist-gateway servisini kontrol edin') from exc
@@ -181,13 +222,29 @@ def main():
         server = BASE/'server.py'
         require(not server.is_symlink() and hashlib.sha256(server.read_bytes()).hexdigest() in KNOWN, 'Sunucu kaynaktan farklı. Değişiklik yapılmadı')
         require(system('show', GATE, '-p', 'WorkingDirectory', '--value') == str(BASE), 'Çalışma dizini farklı')
+        require(system('show', GATE, '-p', 'User', '--value') == 'bist', 'Gateway kullanıcısı bist olmalı')
+        account = pwd.getpwnam('bist')
+        group = grp.getgrgid(account.pw_gid)
+        require(group.gr_name == 'bist' and not set(group.gr_mem)-{'bist'} and
+                not any(p.pw_gid==group.gr_gid and p.pw_name!='bist' for p in pwd.getpwall()),
+                'Paylaşımsız bist grubu gerekli')
         port = port_for_gateway()
         DROP.parent.mkdir(exist_ok=True)
         require(not DROP.is_symlink(), 'Geçersiz ayar bağlantısı')
         tag, config = stage(Path(__file__).resolve().parent, ROOT)
         for sig in (signal.SIGHUP, signal.SIGTERM):
             signal.signal(sig, signal.default_int_handler)
-        activate(DROP, config, tag, port)
+        unit = re.search(rb'Wants=(bist576-export-[a-z0-9_-]+\.service)', config)[1].decode()
+        release = ROOT/unit[len('bist576-export-'):-len('.service')]
+        worker = DROP.parent.parent/unit
+        require(not worker.exists() and not worker.is_symlink(), 'Servis çakışması')
+        snapshot = release/'share/research.json'
+        subprocess.run(['/usr/bin/python3','-I','-B',release/'backend/fi_export.py',snapshot,'--once'],
+                       check=True, timeout=120)
+        subprocess.run(['/usr/bin/python3','-I','-c',
+                        'import json,sys;json.load(open(sys.argv[1]))',snapshot],
+                       user=account.pw_uid,group=group.gr_gid,extra_groups=[],check=True)
+        activate(DROP, config, tag, port, worker=(worker,worker_config(release)))
 
 
 if __name__ == '__main__':
