@@ -30,6 +30,9 @@ public final class BacktestEngine {
         public double stopPercent=3.0;
         public double targetPercent=6.0;
         public double commissionPercent=0.10;
+        public Double buyPercent, sellPercent;
+        public double buyFee(){ return buyPercent==null?commissionPercent:buyPercent; }
+        public double sellFee(){ return sellPercent==null?commissionPercent:sellPercent; }
         public double slippagePercent=0.05;
     }
 
@@ -79,17 +82,17 @@ public final class BacktestEngine {
             double stop=entry*(1.0-c.stopPercent/100.0);
             double target=entry*(1.0+c.targetPercent/100.0);
             double stressedStop=stop*(1.0-c.slippagePercent/100.0);
-            double estimatedBuyFee=entry*c.commissionPercent/100.0;
-            double estimatedSellFee=stressedStop*c.commissionPercent/100.0;
+            double estimatedBuyFee=entry*c.buyFee()/100.0;
+            double estimatedSellFee=stressedStop*c.sellFee()/100.0;
             double riskPerLot=(entry-stressedStop)+estimatedBuyFee+estimatedSellFee;
             double scale=c.compound?cash/c.initialCashTl:1.0;
             long byRisk=(long)Math.floor(scale*c.riskBudgetTl/riskPerLot);
             long byValue=(long)Math.floor(scale*c.maxPositionValueTl/entry);
-            long byCash=(long)Math.floor(cash/(entry*(1+c.commissionPercent/100.0)));
+            long byCash=(long)Math.floor(cash/(entry*(1+c.buyFee()/100.0)));
             long lots=Math.min(byRisk,Math.min(byValue,byCash));
             if(lots<=0) { i++; continue; }
             double buyNotional=lots*entry;
-            double buyFee=buyNotional*c.commissionPercent/100.0;
+            double buyFee=buyNotional*c.buyFee()/100.0;
             cash-=buyNotional+buyFee; totalCosts+=buyFee;
             boolean closed=false;
             for(int j=i+1;j<bars.size();j++) {
@@ -105,7 +108,7 @@ public final class BacktestEngine {
                     // used because the position is assumed closed at the stop.
                     double adverseMark=stopHit?stop:b.low;
                     double stressedMark=adverseMark*(1.0-c.slippagePercent/100.0);
-                    double markFee=lots*stressedMark*c.commissionPercent/100.0;
+                    double markFee=lots*stressedMark*c.sellFee()/100.0;
                     double adverseEquity=cash+lots*stressedMark-markFee;
                     peak=Math.max(peak,adverseEquity);
                     double adverseDd=peak-adverseEquity;
@@ -117,7 +120,7 @@ public final class BacktestEngine {
                 if(Numbers.finite(rawExit)) {
                     double exit=rawExit*(1.0-c.slippagePercent/100.0);
                     double sellNotional=lots*exit;
-                    double sellFee=sellNotional*c.commissionPercent/100.0;
+                    double sellFee=sellNotional*c.sellFee()/100.0;
                     double gross=(exit-entry)*lots;
                     double costs=buyFee+sellFee;
                     cash+=sellNotional-sellFee; totalCosts+=sellFee;
@@ -133,7 +136,7 @@ public final class BacktestEngine {
                 // Mark open position to market on every completed bar, including
                 // estimated exit costs, so drawdown is not understated between trades.
                 double estimatedExit=b.close*(1.0-c.slippagePercent/100.0);
-                double markSellFee=lots*estimatedExit*c.commissionPercent/100.0;
+                double markSellFee=lots*estimatedExit*c.sellFee()/100.0;
                 double equity=cash+lots*estimatedExit-markSellFee;
                 peak=Math.max(peak,equity);
                 double dd=peak-equity;
@@ -144,7 +147,7 @@ public final class BacktestEngine {
                 // Open positions are marked to last close and charged estimated exit costs.
                 Bar last=bars.get(bars.size()-1);
                 double exit=last.close*(1.0-c.slippagePercent/100.0);
-                double sellNotional=lots*exit, sellFee=sellNotional*c.commissionPercent/100.0;
+                double sellNotional=lots*exit, sellFee=sellNotional*c.sellFee()/100.0;
                 double gross=(exit-entry)*lots, costs=buyFee+sellFee;
                 cash+=sellNotional-sellFee; totalCosts+=sellFee;
                 Trade trade=new Trade(entryBar.epochMillis,last.epochMillis,lots,entry,exit,gross,costs,"Test sonu kapanışı");
@@ -163,11 +166,11 @@ public final class BacktestEngine {
 
     private static void validate(List<Bar> bars,Config c) {
         if(bars==null||bars.size()<2||c==null) throw new IllegalArgumentException("En az iki mum ve ayar gerekli");
-        double[] p={c.initialCashTl,c.riskBudgetTl,c.maxPositionValueTl,c.stopPercent,c.targetPercent,c.commissionPercent,c.slippagePercent};
+        double[] p={c.initialCashTl,c.riskBudgetTl,c.maxPositionValueTl,c.stopPercent,c.targetPercent,c.commissionPercent,c.buyFee(),c.sellFee(),c.slippagePercent};
         for(double v:p) if(!Numbers.finite(v)||v<0) throw new IllegalArgumentException("Geçersiz backtest ayarı");
         if(c.initialCashTl<=0||c.riskBudgetTl<=0||c.maxPositionValueTl<=0||c.stopPercent<=0||c.stopPercent>=100||c.targetPercent<=0)
             throw new IllegalArgumentException("Sermaye, risk, pozisyon, stop ve hedef geçerli pozitif değer olmalı");
-        if(c.commissionPercent>=100) throw new IllegalArgumentException("Geçersiz komisyon");
+        if(c.buyFee()>=100 || c.sellFee()>=100 || c.commissionPercent>=100) throw new IllegalArgumentException("Geçersiz komisyon");
         if(c.slippagePercent>=100) throw new IllegalArgumentException("Kayma oranı yüzde 100'den küçük olmalı");
         long previous=Long.MIN_VALUE;
         for(Bar b:bars) {

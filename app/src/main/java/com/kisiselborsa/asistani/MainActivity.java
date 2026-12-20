@@ -17,9 +17,13 @@ public class MainActivity extends Activity {
     private final String PREF="portfolio", KEY="items";
     private JSONArray items;
     private LinearLayout list;
+    private int page=0;
+    private static final int PAGE_SIZE=12;
+    private String filter="";
     private TextView summary, dataStatus;
     private EditText code, lot, cost, price;
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
+    private final ExecutorService network=Executors.newSingleThreadExecutor();
     private volatile boolean updatingQuotes;
     private final Handler main = new Handler(Looper.getMainLooper());
     private int dp(float v){ return (int)(v*getResources().getDisplayMetrics().density); }
@@ -50,6 +54,13 @@ public class MainActivity extends Activity {
     private void draw(){
         ScrollView scroll=new ScrollView(this);
         LinearLayout root=new LinearLayout(this); root.setOrientation(LinearLayout.VERTICAL);
+        if(Build.VERSION.SDK_INT>=30){
+            scroll.setOnApplyWindowInsetsListener((view,insets)->{
+                android.graphics.Insets edges=insets.getInsets(WindowInsets.Type.systemBars()|WindowInsets.Type.displayCutout());
+                view.setPadding(edges.left,edges.top,edges.right,edges.bottom);
+                return insets;
+            });
+        }
         root.setPadding(dp(18),dp(18),dp(18),dp(24));
         root.setBackgroundColor(0xFFF5F7F6); scroll.addView(root);
         root.addView(text("Mehmet Ali BIST Intelligence",24,true));
@@ -58,6 +69,7 @@ public class MainActivity extends Activity {
         summary.setBackgroundColor(0xFFE2EEE8); root.addView(summary);
         dataStatus=text(buildSavedDataStatus(),13,false);
         root.addView(dataStatus);
+        root.addView(button("Telefon bildirimlerini eşleştir",this::pairDialog));
         root.addView(button("Piyasa taraması · deneysel",this::scanDialog));
         root.addView(button("Risk ve lot hesabı",this::riskDialog));
         root.addView(button("Finansal tablo hesaplayıcısı",this::financialDialog));
@@ -89,9 +101,14 @@ public class MainActivity extends Activity {
         root.addView(code); root.addView(lot); root.addView(cost); root.addView(price);
         root.addView(button("Portföye kaydet", this::addItem));
         root.addView(text("Portföyüm",19,true));
+        EditText search=field("Hisse koduna göre filtrele",InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS);
+        root.addView(search);
+        root.addView(button("Filtreyi uygula",()->{
+            page=0; filter=search.getText().toString().trim().toUpperCase(Locale.ROOT); refresh();
+        }));
         list=new LinearLayout(this); list.setOrientation(LinearLayout.VERTICAL); root.addView(list);
         root.addView(text("Veri notu: Ücretsiz kaynak üzerinden yaklaşık/gecikmeli fiyat denenir. Veri her zaman bulunmayabilir veya gecikebilir; emir kararı için aracı kurum ekranını kontrol et. Bu uygulama henüz tüm BIST hisselerini taramaz.",13,false));
-        setContentView(scroll); refresh();
+        setContentView(scroll);
     }
     private EditText field(String hint, int inputType){
         EditText e=new EditText(this); e.setSingleLine(true); e.setHint(hint);
@@ -259,8 +276,23 @@ public class MainActivity extends Activity {
             q.price=vals.get(vals.size()-1);
             q.metrics=TechnicalIndicators.summary(highs,lows,vals,volumes);
             try {
-                BacktestEngine.Result r=BreakoutStudy.run(times,opens,highs,lows,vals,volumes);
-                q.metrics+="\n"+BreakoutStudy.describe(r,times.size());
+                SharedPreferences prefs=getSharedPreferences(PREF,0);
+                BacktestEngine.Config cfg=new BacktestEngine.Config();
+                cfg.compound=true;
+                if(prefs.contains("buyFeeRate")) cfg.buyPercent=prefs.getFloat("buyFeeRate",0)*100.0;
+                if(prefs.contains("sellFeeRate")) cfg.sellPercent=prefs.getFloat("sellFeeRate",0)*100.0;
+                BacktestEngine.Result r=BreakoutStudy.run(times,opens,highs,lows,vals,volumes,cfg,0);
+                q.metrics+="\n"+BreakoutStudy.describe(r,times.size(),cfg);
+                if(times.size()>=40){
+                    BacktestEngine.Result holdout=BreakoutStudy.run(times,opens,highs,lows,vals,volumes,cfg,times.size()*7/10);
+                    q.metrics+="\nSon %30 (ayrı): "+BreakoutStudy.score(holdout);
+                    q.metrics+="\n"+BreakoutStudy.nextSession(opens,highs,vals,volumes,cfg,times.size()*7/10);
+                }
+                if(!r.trades.isEmpty()){
+                    cfg.slippagePercent*=2;
+                    BacktestEngine.Result stress=BreakoutStudy.run(times,opens,highs,lows,vals,volumes,cfg,0);
+                    q.metrics+=String.format(Locale.US,"\nİki kat kayma ile getiri %+.2f%%",100*stress.netPnl/stress.initialCash);
+                }
             } catch(IllegalArgumentException missing){
                 q.metrics+="\nGeçmiş test için yeterli ve tutarlı mum yok.";
             }
@@ -301,6 +333,21 @@ public class MainActivity extends Activity {
     private void refresh(){
         if(list==null)return;
         list.removeAllViews();
+        int total=0,matched=0;
+        for(int j=0;j<items.length();j++){
+            JSONObject item=items.optJSONObject(j);
+            if(item!=null && item.optString("code").contains(filter)) total++;
+        }
+        int pages=Math.max(1,(total+PAGE_SIZE-1)/PAGE_SIZE);
+        page=Math.min(page,pages-1);
+        LinearLayout nav=new LinearLayout(this);
+        if(page>0) nav.addView(button("Önceki",()->{page--;refresh();}));
+        nav.addView(text("  "+total+" hisse · "+(page+1)+"/"+pages+"  ",14,true));
+        if(page+1<pages) nav.addView(button("Sonraki",()->{page++;refresh();}));
+        list.addView(nav);
+        SharedPreferences fees=getSharedPreferences(PREF,0);
+        double buyFeeRate=fees.getFloat("buyFeeRate",0f);
+        double sellFeeRate=fees.getFloat("sellFeeRate",0f);
         double verifiedValue=0, verifiedBasis=0, unverifiedBasis=0, unverifiedLots=0;
         for(int i=0;i<items.length();i++){
             try{
@@ -310,11 +357,12 @@ public class MainActivity extends Activity {
                 boolean verified=isCurrentVerifiedQuote(o) && p>0 && Numbers.finite(v) && b>0 && Numbers.finite(b);
                 if(verified){ verifiedValue+=v; verifiedBasis+=b; }
                 else { unverifiedBasis+=b; unverifiedLots+=l; }
+                if(!o.optString("code").contains(filter)) continue;
+                int index=matched++;
+                if(index<page*PAGE_SIZE || index>=(page+1)*PAGE_SIZE) continue;
                 LinearLayout card=new LinearLayout(this);card.setOrientation(LinearLayout.VERTICAL);
                 card.setPadding(dp(10),dp(8),dp(10),dp(8));card.setBackgroundColor(0xFFFFFFFF);
                 card.addView(text(o.getString("code")+" · "+String.format(Locale.US,"%.0f lot",l),16,true));
-                double buyFeeRate=getSharedPreferences(PREF,0).getFloat("buyFeeRate",0f);
-                double sellFeeRate=getSharedPreferences(PREF,0).getFloat("sellFeeRate",0f);
                 if(c>0) card.addView(text(String.format(Locale.US,"Komisyonlu başabaş ≈ %.4f TL",PortfolioMath.breakEven(c,buyFeeRate,sellFeeRate)),14,true));
                 String priceLabel=verified?String.format(Locale.US,"%.2f TL",p):
                         (p>0?String.format(Locale.US,"%.2f TL (doğrulanmamış)",p):"Henüz fiyat yok");
@@ -359,8 +407,6 @@ public class MainActivity extends Activity {
             return;
         }
         double pl=verifiedValue-verifiedBasis;
-        double buyFeeRate=getSharedPreferences(PREF,0).getFloat("buyFeeRate",0f);
-        double sellFeeRate=getSharedPreferences(PREF,0).getFloat("sellFeeRate",0f);
         double netPL=(verifiedValue-(verifiedValue*sellFeeRate))-(verifiedBasis+(verifiedBasis*buyFeeRate));
         summary.setText(String.format(Locale.US,
                 "Doğrulanmış gecikmeli fiyatlı portföy değeri: %.2f TL\nDoğrulanmış hisselerin maliyeti: %.2f TL\nBrüt K/Z: %+.2f TL\nKomisyon tahmini sonrası net K/Z: %+.2f TL\n\nFiyatı doğrulanmamış / güncellemesi başarısız: %.0f lot · %.2f TL maliyet (toplama dahil değil)",
@@ -370,7 +416,43 @@ public class MainActivity extends Activity {
         super.onResume();
         if(!updatingQuotes){refresh();dataStatus.setText(buildSavedDataStatus());}
     }
-    @Override protected void onDestroy(){super.onDestroy();executor.shutdownNow();}
+    @Override protected void onDestroy(){super.onDestroy();network.shutdownNow();executor.shutdownNow();}
+    private void pairDialog(){
+        if(Build.VERSION.SDK_INT>=33 && checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)
+                !=android.content.pm.PackageManager.PERMISSION_GRANTED){
+            requestPermissions(new String[]{android.Manifest.permission.POST_NOTIFICATIONS},42);
+            return;
+        }
+        LinearLayout form=new LinearLayout(this);
+        form.setOrientation(LinearLayout.VERTICAL);
+        form.addView(text("Yalnızca kendi HTTPS sunucunuzu kullanın. Eşleştirme bu sunucudaki önceki telefonu değiştirir.",14,false));
+        EditText host=field("https://sunucu",InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_URI);
+        EditText secret=field("Eşleştirme anahtarı",InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        secret.setSaveEnabled(false);
+        form.addView(host); form.addView(secret);
+        Button pair=new Button(this); pair.setText(R.string.pair);
+        TextView result=text("",14,true);
+        pair.setOnClickListener(v->{
+            String url=host.getText().toString().trim(), key=secret.getText().toString();
+            secret.setText(""); pair.setEnabled(false); result.setText(R.string.waiting);
+            network.execute(()->{
+                try{
+                    ((PushApp)getApplication()).pair(url,key);
+                    main.post(()->result.setText(R.string.paired));
+                }catch(Exception failure){
+                    main.post(()->{result.setText(R.string.pair_error);pair.setEnabled(true);});
+                }
+            });
+        });
+        form.addView(pair); form.addView(result);
+        showForm("Firebase bildirimleri",form);
+    }
+
+    @Override public void onRequestPermissionsResult(int code,String[] permissions,int[] results){
+        super.onRequestPermissionsResult(code,permissions,results);
+        if(code==42 && results.length>0 && results[0]==android.content.pm.PackageManager.PERMISSION_GRANTED) pairDialog();
+    }
+
     private void scanDialog(){
         LinearLayout form=new LinearLayout(this);
         form.setOrientation(LinearLayout.VERTICAL);
@@ -400,7 +482,7 @@ public class MainActivity extends Activity {
             secret.setText("");
             fetch.setEnabled(false);
             view.setText(R.string.waiting);
-            executor.execute(()->{
+            network.execute(()->{
                 try {
                     JSONObject data=new JSONObject(ScanClient.load(origin,token,path));
                     String body=ResearchView.render(selected,symbol,data);

@@ -167,3 +167,35 @@ class ResearchTests(unittest.TestCase):
         self.assertEqual(run(NOW+3001),dict(up=[],down=[]))
         service.previous_books.clear()
         self.assertEqual(run(),dict(up=[],down=[]))
+
+    def test_contract_not_bid(self):
+        self.ingest(dict(FUND,months=12,prior_revenue=80))
+        for stage in ('signed','bid','cancelled'):
+            self.ingest(dict(BASE,kind='EKAP',title='İhale',event_id=stage,stage=stage,amount_try=5))
+        report=self.data.report('ABC',NOW)
+        self.assertEqual(report['financial']['growth_pct'],25)
+        self.assertEqual([x.get('contract_to_revenue_pct') for x in report['events']],[5,None,None])
+
+    def test_macro(self):
+        event=dict(BASE,kind='ECONOMY',title='Faiz',event_id='A',actual=10,consensus=12,unit='puan')
+        self.assertEqual(self.ingest(event)['surprise'],-2)
+        self.assertRaises(ValueError,self.ingest,dict(event,actual=True))
+
+    def test_quarter_and_annual(self):
+        self.ingest(dict(FUND,months=3,operating_cash=-1))
+        for name in ['AA','BB','CC']:
+            self.ingest(dict(FUND,months=12,symbol=name))
+        f=self.data.report('ABC',NOW)['financial']
+        self.assertTrue(f['cash_divergence'])
+        self.assertEqual(f['peer_count'],0)
+
+    def test_fast_depth_anchor(self):
+        service=AnalysisService(self.data)
+        previous=None
+        for i in range(10):
+            book=dict(symbol='ABC',source='TEST',exchange_ts_ms=NOW+i*50,bids=[dict(quantity=20)],asks=[dict(quantity=10)])
+            service.remember_book(book,previous)
+            previous=book
+        self.assertTrue(service.stable('ABC',book,NOW+450,3000,20))
+        service.remember_book(dict(book,source='OTHER'),book)
+        self.assertFalse(service.stable('ABC',book,NOW+450,3000,20))

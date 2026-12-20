@@ -1,0 +1,33 @@
+[Unit]
+Description=BIST position alerts
+After=network-online.target bist-gateway.service
+Wants=network-online.target
+StartLimitIntervalSec=120
+StartLimitBurst=6
+
+[Service]
+Type=simple
+User=bist
+Group=bist
+WorkingDirectory=/opt/bist/backend
+StateDirectory=bist
+StateDirectoryMode=0700
+EnvironmentFile=/etc/bist/notify.env
+Environment=PYTHONDONTWRITEBYTECODE=1
+ExecStart=/usr/bin/env /opt/bist/venv/bin/python -u notify.py
+Restart=on-failure
+RestartSec=10
+UMask=0077
+PrivateTmp=true
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelModules=true
+ProtectKernelTunables=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+TasksMax=96
+MemoryMax=1G
+
+[Install]
+WantedBy=multi-user.target

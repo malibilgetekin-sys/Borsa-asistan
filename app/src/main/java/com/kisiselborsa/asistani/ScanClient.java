@@ -26,14 +26,27 @@ public final class ScanClient {
     }
 
     public static String load(String origin,String token,String path) throws Exception {
+        return request(route(origin,path),token,null);
+    }
+    public static String pair(String origin,String token,String action,String body) throws Exception {
+        if(!action.equals("config") && !action.equals("register")) throw new IllegalArgumentException();
+        return request(new URL(endpoint(origin),"/v1/pair/"+action),token,body);
+    }
+    private static String request(URL url,String token,String body) throws Exception {
         if(!token.matches("[!-~]{1,4096}")) throw new IllegalArgumentException();
-        HttpsURLConnection conn=(HttpsURLConnection)route(origin,path).openConnection();
+        HttpsURLConnection conn=(HttpsURLConnection)url.openConnection();
         conn.setInstanceFollowRedirects(false);
         conn.setUseCaches(false);
         conn.setConnectTimeout(5000);
         conn.setReadTimeout(5000);
         conn.setRequestProperty("Authorization","Bearer "+token);
         try {
+            if(body!=null){
+                conn.setDoOutput(true);
+                conn.setRequestMethod("POST");
+                conn.setRequestProperty("Content-Type","application/json");
+                try(OutputStream out=conn.getOutputStream()){out.write(body.getBytes("UTF-8"));}
+            }
             if(conn.getResponseCode()!=200) throw new IOException();
             try(InputStream in=conn.getInputStream()){
                 ByteArrayOutputStream out=new ByteArrayOutputStream();

@@ -24,6 +24,10 @@ def detect(trades, now, source, window_ms=30000):
     new = sorted(v for v in unique.values() if v[0]>now-window_ms)
     if min(len(old),len(new))<5 or now-new[-1][0]>min(3000,window_ms):
         return None
+    # A single large print or one terminal price spike must not confirm a turn.
+    for group in (old,new):
+        if max(r[2] for r in group)>0.6*sum(r[2] for r in group):
+            return None
     def flow(rows):
         return sum(q if s=='BUY' else -q for _,s,q,_ in rows)/sum(q for _,_,q,_ in rows)
     a,b=flow(old),flow(new)
@@ -32,4 +36,10 @@ def detect(trades, now, source, window_ms=30000):
         return None
     change=new[-1][3]-new[0][3]
     direction='UP' if a<=-.3 and b>=.3 and change>0 else 'DOWN' if a>=.3 and b<=-.3 and change<0 else None
+    from statistics import median
+    width=max(2,len(new)//3)
+    if change*(median(t[3] for t in new[-width:])-median(t[3] for t in new[:width]))<=0:
+        return None
+    if not any(change*(r[3]-new[0][3])>0 for r in new[1:-1]):
+        return None
     return {'experimental':True,'direction':direction,'previous_flow':a,'current_flow':b,'trade_count':len(unique)} if direction else None

@@ -58,6 +58,10 @@ public final class ResearchView {
                     .append("\nDönem ").append(date(f.getLong("period_ms"))).append("\nNet borç (TL) ").append(amount(f.getDouble("net_debt")))
                     .append("\nSerbest nakit (TL) ").append(amount(f.getDouble("free_cash")))
                     .append("\nNet marj %").append(amount(f.getDouble("margin")));
+                if(f.optBoolean("cash_divergence")) b.append("\nKâra rağmen faaliyet nakit akışı negatif.");
+                if(f.has("growth_pct")) b.append("\nHasılat değişimi %").append(amount(f.getDouble("growth_pct")));
+                if(f.has("net_debt_equity")) b.append("\nNet borç / özkaynak ").append(amount(f.getDouble("net_debt_equity")));
+                if(f.has("margin_gap")) b.append("\nMarj farkı ").append(amount(f.getDouble("margin_gap"))).append(" puan");
                 if(f.has("median_margin")) b.append(" · sektör medyanı %").append(amount(f.getDouble("median_margin")));
             } else b.append("\nUygun finansal tablo yok.");
             for(String kind:new String[]{"AKD","AKDE","MKK"}){
@@ -75,8 +79,22 @@ public final class ResearchView {
                 JSONObject e=events.getJSONObject(i);
                 b.append("\n\n").append(e.getString("kind")).append(" · ").append(e.getString("source"))
                     .append(" · ").append(date(e.getLong("available_ms"))).append("\n").append(e.getString("title"));
+                if(e.has("surprise")) b.append("\nAçıklanan − beklenti: ").append(amount(e.getDouble("surprise"))).append(" ").append(e.getString("unit"));
+                if(e.has("amount_try")){
+                    String stage=e.getString("stage");
+                    b.append("\n").append(stage.equals("signed")?"İmzalandı":stage.equals("bid")?"Teklif":stage.equals("award")?"İhale sonucu":stage.equals("cancelled")?"İptal":"Revizyon")
+                        .append(" · ").append(amount(e.getDouble("amount_try"))).append(" TL");
+                }
+                if(e.has("contract_to_revenue_pct")) b.append("\nSözleşme / yıllık hasılat %").append(amount(e.getDouble("contract_to_revenue_pct"))).append(" · gelir tahmini değildir");
                 JSONArray topics=e.optJSONArray("topics");
                 if(topics!=null && topics.length()>0) b.append("\nKonu · ").append(topics.join(", ").replace("\"",""));
+            }
+            JSONArray plans=data.optJSONArray("plans");
+            if(plans!=null) for(int i=0;i<plans.length();i++){
+                JSONObject plan=plans.getJSONObject(i);
+                b.append("\nİzleme planı · stop ").append(plan.getString("stop")).append(" · hedef ").append(plan.getString("target"));
+                if(plan.getLong("updated_ms")>0) b.append(" · son kontrol ").append(date(plan.getLong("updated_ms")));
+                else b.append(" · henüz kontrol edilmedi");
             }
             JSONArray alerts=data.optJSONArray("alerts");
             if(alerts!=null) for(int i=0;i<alerts.length();i++){
@@ -118,6 +136,7 @@ public final class ResearchView {
                 for(int i=0;i<list.length();i++) b.append(" · ").append(list.getJSONObject(i).getString("symbol"));
             }
         }
+        if(data.has("missing_quotes")) b.append(" · Eksik fiyat ").append(data.getInt("missing_quotes"));
         for(String side:new String[]{"buy_pressure","sell_pressure"}){
             JSONArray rows=data.getJSONArray(side);
             b.append(side.equals("buy_pressure")?"\nAlıcı baskısı":"\nSatıcı baskısı");

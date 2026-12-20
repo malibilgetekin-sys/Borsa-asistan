@@ -24,3 +24,10 @@ class ReversalTest(unittest.TestCase):
         self.rows.pop(); self.assertIsNone(self.run_detect())
     def test_missing_id(self):
         del self.rows[0]['execution_id']; self.assertIsNone(self.run_detect())
+    def test_one_print_dominates(self):
+        self.rows[-1]['quantity']=900
+        self.assertIsNone(self.run_detect())
+    def test_terminal_spike(self):
+        for row in self.rows[:-1]:
+            row['price']=10
+        self.assertIsNone(self.run_detect())

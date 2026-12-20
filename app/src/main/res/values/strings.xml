@@ -1,4 +1,7 @@
 <resources>
+    <string name="pair">Bu telefonu eşleştir</string>
+    <string name="paired">Cihaz kaydedildi. Bildirim teslimi henüz sınanmadı.</string>
+    <string name="pair_error">Eşleştirilemedi. Anahtarı, sunucu ayarlarını ve Google Play hizmetlerini kontrol edin.</string>
     <string name="no_lot">Bu bütçeyle bir lot alınamıyor.</string>
     <string name="risk_plan">Lot %1$d · Nakit %2$.2f TL\nStopta zarar %3$.2f TL · Hedefte kazanç %4$.2f TL\nNet getiri/risk %5$.2f</string>
     <string name="invalid_plan">Bütçeyi, stop ve hedef sırasını ve maliyet sonrası getiriyi kontrol edin.</string>

@@ -11,3 +11,7 @@ android {
         versionName '1.4-dev'
     }
 }
+
+dependencies {
+    implementation 'com.google.firebase:firebase-messaging:24.1.1'
+}

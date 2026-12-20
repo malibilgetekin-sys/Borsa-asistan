@@ -25,4 +25,5 @@ def monitor(price, previous_stop, high_water, atr, multiplier, target, valid_lev
     below = [x for x in reversed(levels) if x < p][:3]
     if len(below) < 3:
         return {'state': 'DATA_UNAVAILABLE', 'stop': old, 'high_water': high}
-    return {'state': evaluate(p, stop, t, below, old, fresh=True, continuous=True), 'stop': stop, 'high_water': high}
+    distance=levels.index(p)-levels.index(stop)
+    return {'ticks_to_stop':distance, 'state': evaluate(p, stop, t, below, old, fresh=True, continuous=True), 'stop': stop, 'high_water': high}

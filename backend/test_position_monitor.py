@@ -25,3 +25,8 @@ class MonitorTest(unittest.TestCase):
         with self.assertRaises(ValueError): self.calc(high_water='16')
     def test_stop_missing_from_ladder(self):
         with self.assertRaises(ValueError): self.calc(valid_levels=['10','11','12','13'])
+
+    def test_irregular_ticks(self):
+        result=self.calc(previous_stop=9,high_water=11,atr=5,valid_levels=[8,9,10,11.5,12])
+        self.assertEqual(result['ticks_to_stop'],3)
+        self.assertEqual(result['state'],'NEAR_STOP')

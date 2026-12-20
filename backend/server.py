@@ -8,6 +8,8 @@ then POST normalized events to the private ingest endpoints.
 from __future__ import annotations
 
 from collections import deque
+import push
+import feed
 import hmac
 import json
 import os
@@ -17,6 +19,7 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 from storage import SnapshotStore
+from position_state import PositionState
 from combined_scan import scan
 from research import Research
 from depth import assemble
@@ -46,14 +49,49 @@ _counters = {"quotes_received": 0, "books_received": 0, "trades_received": 0, "r
 _history = deque(maxlen=60)
 
 
+_generation=0
+_scan_health={'errors':0,'consecutive_errors':0,'last_success_ms':None}
+
+
+def invalidate_stream():
+    global _generation
+    with _lock:
+        _generation+=1
+        _quotes.clear()
+        _books.clear()
+        _trades.clear()
+        _analysis.previous_books.clear()
+        _analysis.anchors.clear()
+        for key in list(_research.latest):
+            if key[1]=='context':
+                del _research.latest[key]
+        _store.clear_market()
+
+
 def current_scan():
-    universe = {s.strip().upper() for s in os.getenv("BIST_SYMBOLS", "").split(",")
-                if SYMBOL_RE.fullmatch(s.strip().upper())}
+    now=int(time.time()*1000)
+    symbols,mode=feed.universe(now)
     with _lock:
         now=int(time.time()*1000)
-        result=scan(_quotes,_books,_trades,now,MAX_AGE_MS,universe)
-        result['candidates']=_analysis.shortlist(universe,_quotes,_books,_trades,now,MAX_AGE_MS)
-        return result
+        for symbol,rows in list(_trades.items()):
+            recent=[t for t in rows if t['exchange_ts_ms']>now-60000]
+            if recent:
+                _trades[symbol]=recent
+            else:
+                del _trades[symbol]
+        generation=_generation
+        quotes=_quotes.copy()
+        books=_books.copy()
+        trades={s:tuple(rows) for s,rows in _trades.items()}
+        candidates=_analysis.shortlist(symbols,quotes,books,trades,now,MAX_AGE_MS)
+    result=scan(quotes,books,trades,now,MAX_AGE_MS,symbols)
+    with _lock:
+        if generation!=_generation or int(time.time()*1000)-now>MAX_AGE_MS:
+            raise ValueError("expired snapshot")
+    fresh=sum(1 for s in symbols if s in quotes and 0<=now-quotes[s]['exchange_ts_ms']<=MAX_AGE_MS)
+    result.update(universe_mode=mode,fresh_quotes=fresh,missing_quotes=len(symbols)-fresh,
+                  candidates=candidates)
+    return result
 
 
 def record_scan():
@@ -64,10 +102,25 @@ def record_scan():
         _history.append(sample)
 
 
-def periodic_scan(interval):
-    while True:
+def scan_cycle():
+    try:
         record_scan()
-        time.sleep(interval)
+    except Exception:
+        with _lock:
+            _scan_health['errors']+=1
+            _scan_health['consecutive_errors']+=1
+        return False
+    with _lock:
+        _scan_health.update(last_success_ms=int(time.time()*1000),consecutive_errors=0)
+    return True
+
+
+def periodic_scan(interval,stop):
+    while not stop.is_set():
+        start=time.monotonic()
+        ok=scan_cycle()
+        delay=interval if ok else min(60,2**min(6,_scan_health['consecutive_errors']))
+        stop.wait(max(.1,delay-(time.monotonic()-start)))
 
 
 class ValidationError(ValueError):
@@ -224,7 +277,77 @@ def _reject_constant(value):
     raise ValidationError("non-finite JSON constant")
 
 
+def accept_record(record):
+    path,payload=record
+    with _lock:
+        if path == "/internal/v1/quote":
+            value = accept_quote(payload)
+        elif path == "/internal/v1/research":
+            try:
+                payload["symbol"] = _symbol(payload["symbol"])
+                value = _research.ingest(payload, int(time.time()*1000))
+            except (KeyError, ValueError, TypeError, ArithmeticError) as exc:
+                raise ValidationError("invalid research record") from exc
+        elif path in ("/internal/v1/order-book","/internal/v1/depth-parts"):
+            if path.endswith('/depth-parts'):
+                try:
+                    payload=assemble(payload)
+                except ValueError as exc:
+                    raise ValidationError("incomplete or mixed depth snapshot") from exc
+            value = validate_book(payload)
+            if not _store.put("book", value):
+                raise ValidationError("out-of-order order book")
+            _analysis.remember_book(value,_books.get(value["symbol"]))
+            _books[value["symbol"]] = value
+            _counters["books_received"] += 1
+        elif path == "/internal/v1/trade":
+            value = validate_trade(payload)
+            bucket = _trades.setdefault(value["symbol"], [])
+            if len(bucket)>=999:
+                cutoff=int(time.time()*1000)-60000
+                bucket[:]=[t for t in bucket if t["exchange_ts_ms"]>cutoff]
+            bucket.append(value)
+            del bucket[:-1000]
+            _counters["trades_received"] += 1
+        else:
+            return None
+        return value
+
+
+def run_adapter(adapter,stop,batch_size):
+    def accept(record):
+        if accept_record(record) is None:
+            raise ValidationError("unsupported adapter event")
+    feed.supervise(adapter,accept,invalidate_stream,stop,batch_size)
+
+
+class Gateway(ThreadingHTTPServer):
+    """Reject excess connections instead of allocating unbounded threads."""
+    request_queue_size=64
+
+    def __init__(self,*args,**kwargs):
+        self.slots=threading.BoundedSemaphore(32)
+        super().__init__(*args,**kwargs)
+
+    def process_request(self,request,address):
+        if not self.slots.acquire(blocking=False):
+            self.shutdown_request(request)
+            return
+        try:
+            super().process_request(request,address)
+        except Exception:
+            self.slots.release()
+            raise
+
+    def process_request_thread(self,request,address):
+        try:
+            super().process_request_thread(request,address)
+        finally:
+            self.slots.release()
+
+
 class Handler(BaseHTTPRequestHandler):
+    timeout = 10
     server_version = "BISTAssistantGateway/0.1"
 
     def log_message(self, fmt: str, *args: Any) -> None:
@@ -241,12 +364,17 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def _authorized(self, expected: str) -> bool:
+        if hasattr(self.headers,"get_all") and len(self.headers.get_all("Authorization",[]))!=1:
+            return False
         supplied = self.headers.get("Authorization", "")
         if not expected:
             return False
         return hmac.compare_digest(supplied.encode("utf-8"), ("Bearer " + expected).encode("utf-8"))
 
     def _body(self) -> Any:
+        if "Transfer-Encoding" in self.headers or (hasattr(self.headers,"get_all") and
+                len(self.headers.get_all("Content-Length",[]))!=1):
+            raise ValidationError("ambiguous request framing")
         try:
             length = int(self.headers.get("Content-Length", "0"))
         except ValueError as exc:
@@ -277,10 +405,11 @@ class Handler(BaseHTTPRequestHandler):
             return
         if self.path == "/v1/status":
             with _lock:
-                self._json(200, {"provider_connected": False,
+                status={"provider_connected": False, "scanner":dict(_scan_health),
                                  "provider_note": "Matriks credentials and protobuf schemas are not configured",
                                  "quotes": len(_quotes), "order_books": len(_books),
-                                 "trades_symbols": len(_trades), "counters": dict(_counters)})
+                                 "trades_symbols": len(_trades), "counters": dict(_counters)}
+            self._json(200,status)
             return
         if self.path == "/v1/scan/history":
             with _lock:
@@ -288,7 +417,13 @@ class Handler(BaseHTTPRequestHandler):
             self._json(200, {"experimental": True, "samples": history})
             return
         if self.path == "/v1/scan/experimental":
-            result = current_scan()
+            try:
+                result = current_scan()
+                if int(time.time()*1000)-result["observed_ms"]>MAX_AGE_MS:
+                    raise ValueError("expired")
+            except (OSError, ValueError, TypeError, RecursionError):
+                self._json(503,{"error":"scan_unavailable"})
+                return
             self._json(200, result)
             return
         match = re.fullmatch(r"/v1/market/([A-Za-z0-9.]{2,20})", self.path)
@@ -304,41 +439,32 @@ class Handler(BaseHTTPRequestHandler):
         self._json(404, {"error": "not_found"})
 
     def do_POST(self) -> None:  # noqa: N802
+        if self.path in ("/v1/pair/config","/v1/pair/register"):
+            secret=os.getenv("PAIR_TOKEN","")
+            if len(secret)<32 or secret in (CLIENT_TOKEN,INGEST_TOKEN) or not self._authorized(secret):
+                self._json(401,{"error":"unauthorized"})
+                return
+            try:
+                data=self._body()
+                if self.path.endswith("/config"):
+                    self._json(200,push.settings())
+                else:
+                    push.register(data)
+                    self._json(200,{"registered":True})
+            except (ValueError,ValidationError):
+                self._json(422,{"error":"invalid pairing"})
+            except (KeyError,OSError):
+                self._json(503,{"error":"pairing disabled"})
+            return
         if not self._authorized(INGEST_TOKEN):
             self._json(401, {"error": "unauthorized"})
             return
         try:
             payload = self._body()
-            with _lock:
-                if self.path == "/internal/v1/quote":
-                    value = accept_quote(payload)
-                elif self.path == "/internal/v1/research":
-                    try:
-                        payload["symbol"] = _symbol(payload["symbol"])
-                        value = _research.ingest(payload, int(time.time()*1000))
-                    except (KeyError, ValueError, TypeError, ArithmeticError) as exc:
-                        raise ValidationError("invalid research record") from exc
-                elif self.path in ("/internal/v1/order-book","/internal/v1/depth-parts"):
-                    if self.path.endswith('/depth-parts'):
-                        try:
-                            payload=assemble(payload)
-                        except ValueError as exc:
-                            raise ValidationError("incomplete or mixed depth snapshot") from exc
-                    value = validate_book(payload)
-                    if not _store.put("book", value):
-                        raise ValidationError("out-of-order order book")
-                    _analysis.remember_book(value,_books.get(value["symbol"]))
-                    _books[value["symbol"]] = value
-                    _counters["books_received"] += 1
-                elif self.path == "/internal/v1/trade":
-                    value = validate_trade(payload)
-                    bucket = _trades.setdefault(value["symbol"], [])
-                    bucket.append(value)
-                    del bucket[:-1000]
-                    _counters["trades_received"] += 1
-                else:
-                    self._json(404, {"error": "not_found"})
-                    return
+            value=accept_record((self.path,payload))
+            if value is None:
+                self._json(404,{"error":"not_found"})
+                return
             self._json(202, {"accepted": True, "symbol": value["symbol"]})
         except ValidationError as exc:
             with _lock:
@@ -355,13 +481,22 @@ def main() -> None:
     if CLIENT_TOKEN == INGEST_TOKEN:
         raise SystemExit("Client and ingest credentials must differ")
     interval = int(os.getenv("SCAN_INTERVAL_SECONDS", "0"))
-    if interval < 0 or (interval and not os.getenv("BIST_SYMBOLS", "").strip()):
+    if not 1<=MAX_AGE_MS<=60000 or interval < 0 or (interval and not (os.getenv("BIST_UNIVERSE_FILE") or os.getenv("BIST_SYMBOLS", "").strip())):
         raise SystemExit("Check SCAN_INTERVAL_SECONDS and BIST_SYMBOLS")
-    httpd = ThreadingHTTPServer((HOST, PORT), Handler)
+    if min(len(CLIENT_TOKEN),len(INGEST_TOKEN))<32:
+        raise SystemExit("Generate distinct tokens of at least 32 characters")
+    if _analysis.db:
+        PositionState(_analysis.db).close()
+    httpd = Gateway((HOST, PORT), Handler)
     print(f"BIST Assistant gateway listening on {HOST}:{PORT}")
+    stop=threading.Event()
     if interval:
-        threading.Thread(target=periodic_scan, args=(interval,), daemon=True).start()
-    httpd.serve_forever()
+        threading.Thread(target=periodic_scan, args=(interval,stop), daemon=True).start()
+    try:
+        httpd.serve_forever()
+    finally:
+        stop.set()
+        httpd.server_close()
 
 
 if __name__ == "__main__":

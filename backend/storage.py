@@ -30,6 +30,10 @@ class SnapshotStore:
             return None
         return json.loads(row[1])
 
+    def clear_market(self):
+        with self.lock,self.db:
+            self.db.execute("DELETE FROM snapshots WHERE kind IN ('quote','book')")
+
     def close(self):
         with self.lock:
             self.db.close()

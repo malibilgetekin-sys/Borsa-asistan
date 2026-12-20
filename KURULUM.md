@@ -1,5 +1,7 @@
 # Mehmet Ali BIST Intelligence · 1.4-dev
 
+Sürekli sunucu, sembol listesi ve Firebase için [işletim kılavuzuna](deploy/README.md) bakın.
+
 Geliştirme tabanı kullanıcının yüklediği ZIP dosyasıdır. SHA-256 değeri
 `c972c8a4a2494dcf4aa55ca3ba909c2fd559c9167268e6a97bf6d45f07fca191`.
 README.txt ve MATRIKS belgeleri bu yüklemedeki tarihsel notlardır.
@@ -65,7 +67,7 @@ backend içinde tek örnek olarak `python3 -B notify.py` çalıştırılır.
 İşçi sembol, fiyat ve miktar göndermeden son 60 saniyedeki geçerli yeni
 stop, yakın stop ve hedef olayını iletir. Ağ kesilirse teslim garantisi
 yoktur. Onay ile kayıt arasındaki çökme tekrar gönderime yol açabilir.
-Bu kanal uygulama içi FCM değildir. Telefon testi yapılmadı.
+Bu kanal Firebase seçeneğinden ayrıdır. Telefon testi yapılmadı.
 Sunucu varsayılan olarak pozisyon üretmez. Lisanslı adaptör onaylı seans,
 ATR ve fiyat adımlarıyla PositionPipeline bağlamını sağlamalıdır.
 PositionState bağlantısını oluşturulduğu iş parçacığında kullanın.
@@ -159,3 +161,26 @@ Bu kural emir sahibinin niyetini kanıtlamaz. Olumlu ölçüt sayısı
 olasılık değildir. Stop ve hedef için brüt senaryo iki ve dört ATR
 uzaklıktaki uygun kademeleri kullanır. Android risk hesaplayıcısı ayrıca
 kullanıcı tarafından girilen kaymayı ve komisyonları hesaba katar.
+
+## Ek analiz alanları
+
+Finansal tablolarda months değeri 3, 6, 9 veya 12 olabilir. Önceki yılın aynı
+süresindeki hasılat prior_revenue olarak verilebilir. Farklı uzunluktaki
+dönemlerin marjları karşılaştırılmaz. Süresi bildirilmeyen kayıtlar yalnızca
+birbirleriyle karşılaştırılır. Kaynak, tarih, raporlama kapsamı ve birimler
+adaptörde doğrulanmalıdır. KAP ve EKAP kayıtlarında amount_try ile stage
+birlikte kullanılır. Aşamalar bid, award, signed, cancelled ve revision olarak
+ayrılır. Yalnız signed için açıklama tarihinde bilinen yıllık hasılata oran
+hesaplanır. Revizyonlar ayrı olay kimliğiyle korunur. ECONOMY için actual,
+consensus ve unit açıklanan değer ile beklenti arasındaki farkı verir.
+Beklenti anketinin açıklamadan önce hazır olduğunu sağlayıcı teyit etmelidir.
+
+Kırılım testinde kayıtlı alış ve satış oranları ayrı uygulanır. Kayıt yoksa
+yön başına yüzde 0,10, fiyat kayması için yüzde 0,05 kullanılır. Sonuçlar
+son fiyat güncellemesi sırasındaki ayarları yansıtır. Komisyonu değiştirdikten
+sonra yeniden güncelleyin. En az 40 mum varsa son yüzde 30 ayrıca ölçülür.
+Net kazançlı işlem oranının Wilson aralığı test sonu zorunlu kapanışını
+dışarıda bırakır. Ertesi seans testi bütün ölçülebilir kırılımlarda sonraki
+açılışta alıp kapanışta satmayı ve aynı dönemdeki tüm günleri karşılaştırır.
+Bu metrikler bağımsız yatırım başarısı garantisi sağlamaz. Yeniden giriş
+incelemesi iki yönde yüzde 0,05 kayma varsayar.

@@ -44,10 +44,22 @@ class AnalysisService:
         self.db=db
         self.verify=verify
         self.previous_books={}
+        self.anchors={}
+        self.reentry_slippage=0.0005
 
     def remember_book(self,book,previous):
-        if previous and previous['exchange_ts_ms']<book['exchange_ts_ms']:
-            self.previous_books[book['symbol']]=previous
+        symbol=book['symbol']
+        if not previous or previous['source']!=book['source']:
+            self.previous_books.pop(symbol,None)
+            self.anchors.pop(symbol,None)
+            return
+        if previous['exchange_ts_ms']>=book['exchange_ts_ms']:
+            return
+        # Retain a sample long enough to compare fast successive updates.
+        anchor=self.anchors.setdefault(symbol,previous)
+        if book['exchange_ts_ms']-anchor['exchange_ts_ms']>=250:
+            self.previous_books[symbol]=anchor
+            self.anchors[symbol]=book
 
     def stable(self, symbol, book, now, age, score):
         old=self.previous_books.get(symbol)
@@ -73,6 +85,8 @@ class AnalysisService:
     def on_quote(self, quote, now, age):
         symbol=quote['symbol']
         ctx=self.evidence(symbol,quote,now,age)
+        if ctx and quote['last'] not in ctx['levels']:
+            return []
         if not (self.db and ctx and self.verify and self.verify(quote,ctx) is True):
             return []
         state=PositionState(self.db)
@@ -124,7 +138,9 @@ class AnalysisService:
             try:
                 out['alerts']=[dict(ts=ts,state=event) for ts,event in state.db.execute(
                     'SELECT e.ts,e.state FROM position_events e JOIN positions p ON e.id=p.id WHERE p.symbol=? ORDER BY e.seq DESC LIMIT 20',(symbol,))]
-                held=bool(state.active_ids(symbol))
+                active=state.db.execute("SELECT stop,target,ts FROM positions WHERE symbol=? AND state NOT IN ('STOP','TARGET') ORDER BY id LIMIT 20",(symbol,)).fetchall()
+                held=bool(active)
+                out['plans']=[dict(stop=stop,target=target,updated_ms=ts) for stop,target,ts in active]
                 plan=state.db.execute("SELECT ts,price,target,stop,lots,buy,sell FROM confirmed_exits WHERE symbol=?", (symbol,)).fetchone()
                 # A terminal alert does not prove that the holding was sold.
                 pending=any(s==symbol and (not plan or ts>plan[0])
@@ -139,7 +155,7 @@ class AnalysisService:
             out.update(pending_review=True, reason="Stop veya hedef sonrası gerçekleşen işlem henüz teyit edilmedi")
             return out
         if verified and plan and not held and 0<=now-plan[0]<=86400000:
-            out['reentry']=monitor(symbol,quote,trades.get(symbol,[]),now,age,*plan[1:],exit_ts=plan[0],continuous=ctx['continuous'])
+            out['reentry']=monitor(symbol,quote,trades.get(symbol,[]),now,age,*plan[1:],exit_ts=plan[0],continuous=ctx['continuous'],slippage=self.reentry_slippage)
         out['provider_verified']=verified
         out.update(decide(out,quote,rows[0] if rows else None,ctx,held,verified))
         return out

@@ -13,3 +13,6 @@ class ReentryTests(unittest.TestCase):
     def test_invalid_stop(self): self.assertFalse(self.calc(stop_bid=10)['eligible'])
     def test_fractional_lot(self): self.assertFalse(self.calc(quantity=1.5)['eligible'])
     def test_net_cost(self): self.assertEqual(self.calc()['cash_saved'],'98.1100')
+    def test_slippage(self):
+        self.assertFalse(self.calc(slippage=.05)['eligible'])
+        self.assertFalse(self.calc(slippage=-.01)['eligible'])

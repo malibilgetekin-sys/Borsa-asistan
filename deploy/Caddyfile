@@ -1,0 +1,22 @@
+{$BIST_HOSTNAME} {
+	@public {
+		method GET
+		path /v1/scan/* /v1/research/* /v1/market/* /v1/status
+	}
+	@pair {
+		method POST
+		path /v1/pair/config /v1/pair/register
+	}
+	request_body {
+		max_size 16KB
+	}
+	handle @public {
+		reverse_proxy 127.0.0.1:8080
+	}
+	handle @pair {
+		reverse_proxy 127.0.0.1:8080
+	}
+	handle {
+		respond 404
+	}
+}

@@ -85,6 +85,17 @@ class Research:
             fields = ('revenue','income','equity','debt','cash','operating_cash','capex')
             require(all(number(row[k]) for k in fields))
             require(row['revenue']>0 and min(row['cash'],row['debt'],row['capex'])>=0)
+            duration=row.get('months')
+            require(duration is None or (type(duration) is int and duration in (3,6,9,12)))
+            if 'prior_revenue' in row:
+                prior=row['prior_revenue']
+                require(number(prior) and prior>0 and duration is not None)
+                item['growth_pct']=100*(row['revenue']/prior-1)
+            if row['equity']>0:
+                item['net_debt_equity']=(row['debt']-row['cash'])/row['equity']
+            item.update(months=duration,revenue=row['revenue'],
+                        cash_divergence=row['income']>0 and row['operating_cash']<0,
+                        cash_margin=100*(row['operating_cash']-row['capex'])/row['revenue'])
             item.update(sector=row['sector'], period_ms=period, equity=row['equity'],
                         margin=100*row['income']/row['revenue'], net_debt=row['debt']-row['cash'],
                         free_cash=row['operating_cash']-row['capex'])
@@ -109,6 +120,13 @@ class Research:
         else:
             require(word(row['title'],250) and word(row['event_id']))
             item.update(title=row['title'],event_id=row['event_id'],topics=topics(row['title']))
+            if kind in ('KAP','EKAP') and 'amount_try' in row:
+                require(number(row['amount_try']) and row['amount_try']>=0)
+                require(row.get('stage') in ('bid','award','signed','cancelled','revision'))
+                item.update(amount_try=row['amount_try'],stage=row['stage'])
+            if kind=='ECONOMY' and 'actual' in row:
+                require(number(row['actual']) and number(row.get('consensus')) and word(row.get('unit'),20))
+                item.update(unit=row['unit'],surprise=row['actual']-row['consensus'])
             for old in self.news:
                 if (old['symbol'],old['source'],old['kind'],old['event_id'])==(symbol,source,kind,row['event_id']):
                     require(old==item)
@@ -145,13 +163,20 @@ class Research:
                 continue
             out[kind]=dict(row)
             if kind=='financial':
-                peers=[v['margin'] for (s,k),v in self.latest.items() if k==kind and s!=symbol
-                       and v['sector']==row['sector'] and v['period_ms']==row['period_ms']
+                peers=[v for (s,k),v in self.latest.items() if k==kind and s!=symbol
+                       and v['months']==row['months'] and v['sector']==row['sector'] and v['period_ms']==row['period_ms']
                        and v['source']==row['source'] and 0<=now-v['available_ms']<=age]
                 out[kind]['peer_count']=len(peers)
                 if len(peers)>=3:
-                    out[kind]['median_margin']=median(peers)
+                    out[kind]['median_margin']=median(v['margin'] for v in peers)
+                    out[kind]['median_cash_margin']=median(v['cash_margin'] for v in peers)
+                    out[kind]['margin_gap']=row['margin']-out[kind]['median_margin']
         events=(e for e in self.news if (e['symbol']==symbol or e['kind']=='ECONOMY')
                 and 0<=now-e['available_ms']<=30*DAY)
-        out['events']=sorted(events,key=lambda e:-e['available_ms'])[:10]
+        out['events']=[dict(x) for x in sorted(events,key=lambda e:-e['available_ms'])[:10]]
+        f=out.get('financial')
+        for e in out['events']:
+            if (f and f['months']==12 and e.get('stage')=='signed'
+                    and f['available_ms']<=e['available_ms']):
+                e['contract_to_revenue_pct']=100*e['amount_try']/f['revenue']
         return out

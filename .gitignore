@@ -10,3 +10,9 @@ __pycache__/
 *.jks
 *.keystore
 *.apk
+google-services.json
+*firebase-adminsdk*.json
+service-account*.json
+*.pem
+*.token
+.venv/

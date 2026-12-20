@@ -40,3 +40,7 @@ class DeliveryTests(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             telegram('test','test','test')
         conn.return_value.close.assert_called_once()
+
+    def test_near_stop_expires_during_outage(self):
+        self.assertFalse(deliver(self.state.db,4001,self.send))
+        self.send.assert_not_called()
