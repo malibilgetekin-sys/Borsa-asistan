@@ -42,10 +42,28 @@ jobs:
         run: |
           gradle assembleDebug lintDebug
 
-      - name: APK dosyasını yükle
-        if: github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch'
+      - name: Paket ve geri dönüş testleri
+        run: |
+          python3 deploy/package.py
+          python3 -B deploy/upgrade_test.py
+          (cd build/BIST-Server-576 && sha256sum -c SHA256SUMS)
+          mkdir -p build/apk
+          cp app/build/outputs/apk/debug/app-debug.apk build/apk/BIST-Asistan-1.5-debug.apk
+          "$ANDROID_HOME/build-tools/34.0.0/apksigner" verify build/apk/BIST-Asistan-1.5-debug.apk
+          (cd build/apk && sha256sum *.apk > SHA256SUMS)
+
+      - name: Sunucu kurulum paketini yükle
+        if: github.event_name != 'pull_request'
         uses: actions/upload-artifact@v4
         with:
-          name: Borsa-Asistani-APK
+          name: BIST-Server-576
           if-no-files-found: error
-          path: app/build/outputs/apk/debug/*.apk
+          path: build/BIST-Server-576/
+
+      - name: APK dosyasını yükle
+        if: github.event_name != 'pull_request'
+        uses: actions/upload-artifact@v4
+        with:
+          name: BIST-Android-APK
+          if-no-files-found: error
+          path: build/apk/

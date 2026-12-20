@@ -415,7 +415,11 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self) -> None:  # noqa: N802
         if self.path == "/health":
-            self._json(200, {"status": "ok", "service": "bist-assistant-gateway"})
+            result = {"status": "ok", "service": "bist-assistant-gateway"}
+            if os.getenv("BIST_RELEASE"):
+                result.update(release=os.environ["BIST_RELEASE"], universe=self.server.initial_count,
+                              scan_ok=not _scan_health["consecutive_errors"])
+            self._json(200, result)
             return
         if not self._authorized(CLIENT_TOKEN):
             self._json(401, {"error": "unauthorized"})
@@ -530,7 +534,13 @@ def main() -> None:
         raise SystemExit("Generate distinct tokens of at least 32 characters")
     if _analysis.db:
         PositionState(_analysis.db).close()
+    if os.getenv("BIST_RELEASE"):
+        initial_count = len(feed.universe(int(time.time()*1000))[0])
+        if initial_count != 576 or not scan_cycle():
+            raise SystemExit("İlk 576 hisse taraması başarısız")
     httpd = Gateway((HOST, PORT), Handler)
+    if os.getenv("BIST_RELEASE"):
+        httpd.initial_count = initial_count
     print(f"BIST Assistant gateway listening on {HOST}:{PORT}")
     stop=threading.Event()
     if os.getenv('FI_TOKEN_FILE') or os.getenv('FI_CACHE'):

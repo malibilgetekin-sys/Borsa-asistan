@@ -64,7 +64,7 @@ public class MainActivity extends Activity {
         root.setPadding(dp(18),dp(18),dp(18),dp(24));
         root.setBackgroundColor(0xFFF5F7F6); scroll.addView(root);
         root.addView(text("Mehmet Ali BIST Intelligence",24,true));
-        root.addView(text("Portföy ve gecikmeli piyasa verisi · 1.4 geliştirme",14,false));
+        root.addView(text("Portföy ve gecikmeli piyasa verisi · 1.5 geliştirme",14,false));
         summary=text("",16,true); summary.setPadding(dp(12),dp(12),dp(12),dp(12));
         summary.setBackgroundColor(0xFFE2EEE8); root.addView(summary);
         dataStatus=text(buildSavedDataStatus(),13,false);

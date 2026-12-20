@@ -1,0 +1,194 @@
+"""Existing systemd installation only. Original server.py remains on disk."""
+import fcntl
+import hashlib
+import http.client
+import json
+import os
+from pathlib import Path
+import re
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+
+GATE = 'bist-gateway.service'
+UNITS = [GATE, 'bist-notify.service', 'bist-engine.service', 'bist-api.service']
+BASE = Path('/opt/bist/backend')
+DROP = Path('/etc/systemd/system/bist-gateway.service.d/91-bist576.conf')
+ROOT = Path('/opt/bist576-releases')
+KNOWN = {'89f6c7bc16b183bf68e8b5ec8539683dbbb26fab029d4fb651d1098cc06b8e72',
+         'f9de41b973a96578071522a774c35b88243f54fe818abca984fca4e358714cb3'}
+HEADER = b'# BIST576 managed v1\n'
+
+
+def require(ok, message):
+    if not ok:
+        raise RuntimeError(message)
+
+
+def system(*args):
+    result = subprocess.run(['systemctl', *args], capture_output=True, text=True, timeout=90)
+    require(result.returncode == 0, 'systemctl başarısız: '+args[0])
+    return result.stdout.strip()
+
+
+def inspect_units():
+    for unit in UNITS:
+        system('is-active', '--quiet', unit)
+    timers = system('list-units', '--type=timer', '--state=active', '--plain', '--no-legend', '--no-pager')
+    return {line.split()[0] for line in timers.splitlines()
+            if re.search('bist|forinvest|research|kap', line.split()[0], re.I)}
+
+
+def probe(port):
+    conn = http.client.HTTPConnection('127.0.0.1', port, timeout=2)
+    try:
+        conn.request('GET', '/health')
+        res = conn.getresponse()
+        data = json.loads(res.read(4096))
+        if res.status == 200 and isinstance(data, dict) and data.get('status') == 'ok' and data.get('service') == 'bist-assistant-gateway':
+            return data
+    except (OSError, ValueError, http.client.HTTPException):
+        pass
+    finally:
+        conn.close()
+    return {}
+
+
+def port_for_gateway():
+    pid = int(system('show', GATE, '-p', 'MainPID', '--value'))
+    require(pid > 1, 'PID bulunamadı')
+    sockets = set()
+    for fd in Path(f'/proc/{pid}/fd').iterdir():
+        try:
+            sockets.add(os.readlink(fd))
+        except FileNotFoundError:
+            continue
+    for line in Path(f'/proc/{pid}/net/tcp').read_text().splitlines()[1:]:
+        fields = line.split()
+        if fields[3] == '0A' and 'socket:['+fields[9]+']' in sockets:
+            port = int(fields[1].split(':')[1], 16)
+            if probe(port):
+                return port
+    raise RuntimeError('Yerel IPv4 ağ geçidi doğrulanamadı')
+
+
+def stage(source, root):
+    manifest = (source/'SHA256SUMS').read_bytes()
+    tag = hashlib.sha256(manifest).hexdigest()
+    release = Path(tempfile.mkdtemp(prefix=tag[:12]+'-', dir=root))
+    (release/'backend').mkdir(mode=0o755)
+    for line in manifest.decode().splitlines():
+        digest, name = line.split('  ')
+        require(re.fullmatch(r'backend/[a-z0-9_]+\.py|upgrade\.py|KURULUM\.md', name), 'Paket yolu hatalı')
+        data = (source/name).read_bytes()
+        require(hashlib.sha256(data).hexdigest() == digest, 'Paket bütünlüğü hatalı')
+        (release/name).write_bytes(data)
+    require((release/'backend/server.py').is_file(), 'Sunucu eksik')
+    (release/'SHA256SUMS').write_bytes(manifest)
+    (release/'entry.py').write_text(f"""import os, runpy, sys
+sys.dont_write_bytecode = True
+sys.path.insert(0, {str(release/'backend')!r})
+env = os.environ
+env['BIST_RELEASE'] = {tag!r}
+env.setdefault('BIST_EXPECTED_COUNT', '576')
+if env['BIST_EXPECTED_COUNT'] != '576':
+    raise SystemExit('BIST_EXPECTED_COUNT')
+env.setdefault('SCAN_INTERVAL_SECONDS', '2')
+base = '/opt/bist/forinvest-test/'
+if not env.get('FI_TOKEN_FILE') and not env.get('FI_CACHE') and os.path.isdir(base+'research_raw'):
+    env['FI_CACHE'] = base+'research_raw'
+if env.get('FI_CACHE'):
+    if not os.access(env['FI_CACHE'], os.R_OK | os.X_OK):
+        raise SystemExit('FI_CACHE')
+    env.setdefault('FI_BATCH', '576')
+if os.path.isfile(base+'metadata.json'):
+    env.setdefault('FI_METADATA', base+'metadata.json')
+runpy.run_path(sys.path[0]+'/server.py', run_name='__main__')
+""")
+    release.chmod(0o755)
+    config = HEADER + f'[Service]\nBindReadOnlyPaths={release}/entry.py:{BASE}/server.py\n'.encode()
+    return tag, config
+
+
+def atomic(path, data):
+    if data is None:
+        path.unlink(missing_ok=True)
+        return
+    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as out:
+        out.write(data)
+        out.flush()
+        os.fsync(out.fileno())
+    os.replace(out.name, path)
+
+
+def restart():
+    system('daemon-reload')
+    system('reset-failed', GATE)
+    system('restart', GATE)
+
+
+def activate(drop, config, tag, port, timeout=35):
+    old = drop.read_bytes() if drop.exists() else None
+    require(old is None or old.startswith(HEADER), 'Bilinmeyen systemd ayarı')
+    before = inspect_units()
+    print('Etkin ilgili zamanlayıcılar:', *sorted(before), flush=True)
+    baseline = probe(port)
+    require(baseline, 'Ön sağlık kontrolü başarısız')
+    if baseline.get('release') == tag and baseline.get('scan_ok'):
+        print('Bu sürüm zaten etkin')
+        return
+
+    def verify(expected):
+        end = time.monotonic()+timeout
+        successes = 0
+        while time.monotonic() < end:
+            state = probe(port)
+            if state and state.get('release') == expected and (
+                    not expected or (state.get('scan_ok') and state.get('universe') == 576)):
+                successes += 1
+                if successes >= 3:
+                    require(before <= inspect_units(), 'Zamanlayıcı kaybı')
+                    return
+            else:
+                successes = 0
+            time.sleep(0.5)
+        raise RuntimeError('Ağ geçidi sağlık kontrolü başarısız')
+
+    try:
+        atomic(drop, config)
+        restart()
+        verify(tag)
+    except BaseException:
+        try:
+            atomic(drop, old)
+            restart()
+            verify(baseline.get('release'))
+        except BaseException as exc:
+            raise RuntimeError('Geri yükleme doğrulanamadı. bist-gateway servisini kontrol edin') from exc
+        raise RuntimeError('Güncelleme başarısız. Önceki sürüm geri yüklendi') from None
+    print('576 sembol tarandı. Ağ geçidi ve servisler etkin.', tag)
+
+
+def main():
+    require(os.geteuid() == 0 and sys.version_info >= (3,10), 'root ve Python 3.10+ gerekli')
+    os.umask(0o022)
+    ROOT.mkdir(exist_ok=True)
+    require(not ROOT.is_symlink() and ROOT.stat().st_uid == 0 and not ROOT.stat().st_mode & 0o022, 'Güvensiz sürüm dizini')
+    with (ROOT/'lock').open('a') as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        server = BASE/'server.py'
+        require(not server.is_symlink() and hashlib.sha256(server.read_bytes()).hexdigest() in KNOWN, 'Sunucu kaynaktan farklı. Değişiklik yapılmadı')
+        require(system('show', GATE, '-p', 'WorkingDirectory', '--value') == str(BASE), 'Çalışma dizini farklı')
+        port = port_for_gateway()
+        DROP.parent.mkdir(exist_ok=True)
+        require(not DROP.is_symlink(), 'Geçersiz ayar bağlantısı')
+        tag, config = stage(Path(__file__).resolve().parent, ROOT)
+        for sig in (signal.SIGHUP, signal.SIGTERM):
+            signal.signal(sig, signal.default_int_handler)
+        activate(DROP, config, tag, port)
+
+
+if __name__ == '__main__':
+    main()
