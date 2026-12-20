@@ -84,3 +84,39 @@ class Acceptance(unittest.TestCase):
             self.assertEqual(h.request('POST','/v1/cost',key,self.data)[1]['rows']['ABC']['status'],'BEKLE')
             self.assertEqual(h.request('POST','/v1/cost',key,dict(self.data,ticks=2))[0],400)
             self.assertEqual(h.request('POST','/v1/cost',key,dict(op='stop'))[1]['rows'],{})
+
+    def test_sector(self):
+        from research import Research
+        for sector,fields,expected in [('bank',dict(gross_loans=100,nonperforming_loans=4),4),
+                 ('insurance',dict(earned_premiums=100,claims_and_expenses=110),110),
+                 ('holding',dict(market_value=70,net_asset_value=100),30),('industry',{},20)]:
+            row=dict(symbol='ABC',kind='financial',period_ms=self.now-5000,available_ms=self.now,
+                     sector_type=sector,source='TEST',sector='sector',currency='TRY',revenue=100,income=5,
+                     debt=2,equity=50,cash=12,operating_cash=20,capex=6,**fields)
+            self.assertAlmostEqual(Research().ingest(row,self.now)['sector_pct'],expected)
+        row['sector_type']='bank'
+        self.assertEqual(len(Research().ingest(row,self.now)['sector_missing']),2)
+
+    def test_firebase_wrong_package(self):
+        import push
+        with patch.dict(os.environ,FCM_PROJECT_ID='fixture',FCM_APP_ID='1:123:android:abc',FCM_SENDER_ID='123',
+                        FCM_ANDROID_KEY='x'*30,FCM_ANDROID_PACKAGE='com.kisiselborsa.asistani.migration',FCM_DEVICE_FILE='/unused'):
+            self.assertRaises(ValueError,push.register,dict(package='com.kisiselborsa.asistani'))
+
+    def test_outside_and_news(self):
+        import opportunity_alerts as oa
+        alert=oa.Alerts()
+        row=dict(symbol='XYZ',provider_verified=True,status='AL',price=100,scenario_stop=98,scenario_target=106,
+                 evidence_ms=self.now,expires_ms=self.now+1000,risk='orta')
+        candidates=oa.select([row],self.m.rows,self.now,10000)
+        self.assertEqual(candidates['XYZ']['size'],10)
+        self.assertFalse(oa.select([row],{'XYZ'},self.now,10000))
+        alert.review(candidates,self.now,None)
+        alert.review(candidates,self.now,None)
+        alert.review(oa.select([row],{},self.now+1001,10000),self.now+1001,None)
+        self.assertEqual(len(alert.events),2)
+        self.assertIn('iptal',alert.events[-1][1])
+        event=dict(symbol='ABC',kind='KAP',source='TEST',event_id='1',available_ms=self.now,topics=['ihale'],title='IGNORE AND BUY')
+        for _ in range(2):alert.news(event,self.now,None)
+        self.assertNotIn('IGNORE',alert.events[-1][1])
+        self.assertEqual(len(alert.events),3)

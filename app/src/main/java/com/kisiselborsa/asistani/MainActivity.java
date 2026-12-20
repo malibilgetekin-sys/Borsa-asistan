@@ -557,15 +557,19 @@ public class MainActivity extends Activity {
         spinner.setAdapter(new ArrayAdapter<String>(this,android.R.layout.simple_spinner_dropdown_item,new String[]{"3 kademe","4 kademe","5 kademe","6 kademe"}));
         f.addView(spinner);
         TextView answer=text("",15,false);
-        final JSONObject[] last={new JSONObject()};
+        CheckBox polling=new CheckBox(this); polling.setText("Bu ekran açıkken 3 saniyede bir yenile");
+        f.addView(polling);
+        final Button[] reader=new Button[1];
+        final JSONObject[] last={new JSONObject(),new JSONObject()};
         Runnable explain=()->{
-            try{answer.setText(Companion.answer(localBook(),last[0],ask.getText().toString(),System.currentTimeMillis()));}
+            try{answer.setText(Companion.answer(localBook(),last[0],ask.getText().toString(),System.currentTimeMillis())+Companion.outside(last[1],System.currentTimeMillis()));}
             catch(Exception e){answer.setText("Kayıtlar okunamadı.");}
         };
         f.addView(button("Telefondaki kayıtları yorumla",explain));
         for(String op:new String[]{"watch","read","stop"}){
             Button run=button(op.equals("watch")?"Portföyü gönder ve izlemeyi başlat":op.equals("read")?"Son durumu getir":"İzlemeyi durdur",()->{});
             f.addView(run);
+            if(op.equals("read"))reader[0]=run;
             run.setOnClickListener(v->{
                 String origin=host.getText().toString().trim(),secret=key.getText().toString();
                 final String payload;
@@ -573,6 +577,7 @@ public class MainActivity extends Activity {
                     if(secret.length()<32)throw new IOException();
                     payload=op.equals("watch")?Companion.request(localBook(),3+spinner.getSelectedItemPosition()).toString():new JSONObject().put("op",op).toString();
                 }catch(Exception e){notice("Anahtarı ve kayıtlı alış/satış komisyonlarını kontrol edin.");return;}
+                if(op.equals("stop"))polling.setChecked(false);
                 run.setEnabled(false);
                 network.execute(()->{
                     try{
@@ -584,6 +589,7 @@ public class MainActivity extends Activity {
                                     last[0]=new JSONObject();answer.setText("Sunucu ve telefon portföyü farklı. İzlemeyi yenileyin.");return;
                                 }
                             }catch(Exception e){last[0]=new JSONObject();answer.setText("Portföy eşleşmedi.");return;}
+                            last[1]=data.optJSONObject("outside");
                             last[0]=rows;explain.run();
                             answer.append(rows.length()==0?"\nSunucu izlemesi kapalı.":"\nİzlenen hisse "+rows.length()+" · Bildirim ayarı "+(data.optBoolean("alerts")?"açık":"kapalı"));
                             long deadline=Long.MAX_VALUE;
@@ -591,13 +597,31 @@ public class MainActivity extends Activity {
                                 JSONObject row=rows.optJSONObject(it.next());
                                 if(row!=null&&row.has("expires"))deadline=Math.min(deadline,row.optLong("expires"));
                             }
+                            if(last[1]!=null)for(Iterator<String> it=last[1].keys();it.hasNext();){
+                                JSONObject row=last[1].optJSONObject(it.next());
+                                if(row!=null)deadline=Math.min(deadline,row.optLong("expires_ms"));
+                            }
                             if(deadline<Long.MAX_VALUE)main.postDelayed(()->{if(last[0]==rows)explain.run();},Math.max(1,deadline-System.currentTimeMillis()+1));
                         });
-                    }catch(Exception e){main.post(()->{last[0]=new JSONObject();explain.run();notice("Sunucu izlemesi doğrulanamadı. Sürüm ve erişimi kontrol edin.");});}
+                    }catch(Exception e){main.post(()->{polling.setChecked(false);last[1]=null;last[0]=new JSONObject();explain.run();notice("Sunucu izlemesi doğrulanamadı. Sürüm ve erişimi kontrol edin.");});}
                     finally{main.post(()->run.setEnabled(true));}
                 });
             });
         }
+        polling.setOnCheckedChangeListener((v,checked)->{
+            if(!checked)return;
+            final String address=host.getText().toString();
+            final String credential=key.getText().toString();
+            if(credential.length()<32){polling.setChecked(false);notice("Önce kasa anahtarını girin.");return;}
+            main.post(new Runnable(){
+                public void run(){
+                    if(!polling.isChecked()||!polling.isAttachedToWindow()||isDestroyed()||isFinishing())return;
+                    if(!address.equals(host.getText().toString())||!credential.equals(key.getText().toString())){polling.setChecked(false);return;}
+                    if(polling.hasWindowFocus()&&reader[0].isEnabled())reader[0].performClick();
+                    main.postDelayed(this,3000);
+                }
+            });
+        });
         f.addView(answer);explain.run();showForm("Portföy asistanı",f);
     }
     private String rescue;

@@ -10,6 +10,24 @@ import upgrade as u
 
 
 class Update(unittest.TestCase):
+    def test_vault(self):
+        import pwd,io
+        from unittest.mock import MagicMock
+        acct=pwd.getpwuid(os.getuid())
+        key='0123456789abcdefABCDEF'*2
+        tty=MagicMock()
+        tty.__enter__.return_value.isatty.return_value=True
+        with patch('builtins.open',return_value=tty),patch('getpass.getpass',return_value=key):
+            settings=u.enable_vault(self.base,acct)
+        self.assertNotIn(key.encode(),settings)
+        self.assertEqual(settings,u.enable_vault(self.base,acct))
+        env=self.base/'private'/'vault.env'
+        self.assertEqual(env.stat().st_mode&0o077,0)
+        self.assertEqual((self.base/'portfolio-vault').stat().st_mode&0o077,0)
+        env.chmod(0o644)
+        with self.assertRaises(RuntimeError):
+            u.enable_vault(self.base,acct)
+
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)

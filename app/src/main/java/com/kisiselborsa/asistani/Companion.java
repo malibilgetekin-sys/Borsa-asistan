@@ -27,6 +27,22 @@ public final class Companion {
         }
         return true;
     }
+    public static String outside(JSONObject data,long now)throws JSONException{
+        if(data==null)return "";
+        StringBuilder s=new StringBuilder();
+        for(Iterator<String> it=data.keys();it.hasNext();){
+            String symbol=it.next();
+            JSONObject r=data.getJSONObject(symbol);
+            if(!r.optBoolean("provider_verified")||!"AL".equals(r.optString("status"))||
+               r.getLong("expires_ms")<=now||r.getLong("evidence_ms")>now)continue;
+            s.append("\nPortföy dışı · ").append(symbol).append(" · ").append(r.getString("reason"))
+             .append("\nFiyat ").append(r.getDouble("price")).append(" · Stop ").append(r.getDouble("scenario_stop"))
+             .append(" · Hedef ").append(r.getDouble("scenario_target")).append(" · Brüt oran ").append(r.getDouble("ratio"))
+             .append(" · Nakit ve risk sınırı ").append(r.getLong("size")).append(" lot\n")
+             .append(r.getString("cancel_if")).append(" · ").append(new Date(r.getLong("expires_ms")));
+        }
+        return s.toString();
+    }
     public static String answer(JSONObject book,JSONObject live,String question,long now)throws JSONException{
         String q=question.toLowerCase(new Locale("tr","TR"));
         JSONArray rows=book.getJSONArray("items");

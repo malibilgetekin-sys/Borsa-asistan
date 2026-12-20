@@ -188,7 +188,7 @@ def activate(drop, config, tag, port, timeout=35, worker=None):
     print('Etkin ilgili zamanlayıcılar:', *sorted(before), flush=True)
     baseline = probe(port)
     require(baseline, 'Ön sağlık kontrolü başarısız')
-    if baseline.get('release') == tag and baseline.get('scan_ok'):
+    if baseline.get('release') == tag and baseline.get('scan_ok') and (b'/private/vault.env' not in config or b'/private/vault.env' in (old or b'')):
         print('Bu sürüm zaten etkin')
         return
 
@@ -235,6 +235,31 @@ def activate(drop, config, tag, port, timeout=35, worker=None):
     print('Sembol taraması, ağ geçidi ve servis kontrolleri başarılı.', tag)
 
 
+def enable_vault(root,account):
+    """Optional activation, outside the release tree. Never copy the phone key into the zip."""
+    import getpass
+    folder=root/'private'
+    folder.mkdir(mode=0o700,exist_ok=True)
+    require(not folder.is_symlink() and folder.stat().st_uid==os.geteuid() and not folder.stat().st_mode&0o077,'Kasa ayar dizini güvenli değil')
+    env=folder/'vault.env'
+    db=root/'portfolio-vault'
+    if not db.exists():
+        db.mkdir(mode=0o700)
+        os.chown(db,account.pw_uid,account.pw_gid)
+    require(db.is_dir() and not db.is_symlink() and db.stat().st_uid==account.pw_uid and not db.stat().st_mode&0o077,'Kasa dizini güvenli değil')
+    if env.exists():
+        require(env.is_file() and not env.is_symlink() and env.stat().st_uid==os.geteuid() and not env.stat().st_mode&0o077,'Kasa ayarı güvenli değil')
+    else:
+        require(not env.is_symlink(),'Kasa ayarı hatalı')
+        with open('/dev/tty','r') as tty:
+            require(tty.isatty(),'Özel terminal gerekli')
+        value=getpass.getpass('Kasa için parola yöneticisinden yeni, rastgele 40–100 harf ve rakam girin: ')
+        require(re.fullmatch('[A-Za-z0-9]{40,100}',value) and len(set(value))>=16 and
+                value==getpass.getpass('Aynı anahtarı tekrarlayın: '),'Kasa anahtarı doğrulanmadı')
+        atomic(env,f'BIST_VAULT_TOKEN={value}\nBIST_VAULT_DIR={db}\n'.encode())
+    return f'EnvironmentFile={env}\nReadWritePaths={db}\n'.encode()
+
+
 def main():
     require(os.geteuid() == 0 and sys.version_info >= (3,10), 'root ve Python 3.10+ gerekli')
     os.umask(0o022)
@@ -254,7 +279,9 @@ def main():
         port = port_for_gateway()
         wanted=hashlib.sha256((Path(__file__).resolve().parent/'SHA256SUMS').read_bytes()).hexdigest()
         current=probe(port)
-        if current.get('release')==wanted and current.get('scan_ok'):
+        use_vault='--vault' in sys.argv or (DROP.exists() and b'/private/vault.env' in DROP.read_bytes())
+        vault_config=enable_vault(ROOT,account) if use_vault else b''
+        if current.get('release')==wanted and current.get('scan_ok') and (not use_vault or vault_config in DROP.read_bytes()):
             inspect_units()
             unit=re.search(rb'Wants=(bist576-export-[a-z0-9_-]+\.service)',DROP.read_bytes())
             require(unit,'Aktarım servisi bulunamadı')
@@ -264,6 +291,7 @@ def main():
         DROP.parent.mkdir(exist_ok=True)
         require(not DROP.is_symlink(), 'Geçersiz ayar bağlantısı')
         tag, config = stage(Path(__file__).resolve().parent, ROOT)
+        config+=vault_config
         for sig in (signal.SIGHUP, signal.SIGTERM):
             signal.signal(sig, signal.default_int_handler)
         unit = re.search(rb'Wants=(bist576-export-[a-z0-9_-]+\.service)', config)[1].decode()

@@ -11,10 +11,10 @@ with tempfile.TemporaryDirectory() as tmp:
  with patch.dict(os.environ,STORE_PASSWORD='testfixture',KEY_PASSWORD='testfixture',SIGN_ALIAS='tempkey',INSTALLED_CODE='8',INSTALLED_APP='com.kisiselborsa.asistani'):
   subprocess.run([Path(os.environ['ANDROID_BUILD_TOOLS'])/'apksigner','sign','--ks',k,'--ks-pass','env:STORE_PASSWORD','--out',root/'base.apk',apk],check=True)
   cert,code=inspect(root/'base.apk')
-  for i,(digest,version) in enumerate([('f'*64,8),(cert,11),(cert,12),(cert,8)]):
+  for i,(digest,version) in enumerate([('f'*64,8),(cert,12),(cert,13),(cert,8)]):
    output=root/str(i)
    with patch.dict(os.environ,KEYSTORE_B64=base64.b64encode(k.read_bytes()).decode(),INSTALLED_CERT=digest,INSTALLED_CODE=str(version)):
     try:build(apk,output)
     except ValueError:assert i<3 and not output.exists()
-    else:assert i==3 and inspect(output/'BIST-Asistan-1.8.apk')==(cert,11)
+    else:assert i==3 and inspect(output/'BIST-Asistan-1.8.apk')==(cert,12)
  print('PASS signing gate and release signature, refused other signer, equal version and downgrade')

@@ -23,7 +23,7 @@ def inspect(path):
 if __name__=='__main__':
     try:
         previous, candidate = map(inspect,sys.argv[1:])
-        if previous[0]!=candidate[0] or previous[1]>candidate[1]:
+        if previous[0]!=candidate[0] or previous[1]>=candidate[1]:
             sys.exit('İmza veya sürüm uyuşmuyor. Uygulamayı kaldırmayın.')
         print('Paket, imza ve sürüm kontrolü geçti. Cihaz kurulumu sınanmadı.')
     except (OSError,ValueError,subprocess.SubprocessError):

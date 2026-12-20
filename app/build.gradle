@@ -14,7 +14,7 @@ android {
         } else {
             resValue 'string', 'app_label', 'Borsa Asistanı'
         }
-        versionCode 11
+        versionCode 12
         versionName '1.8'
     }
 }

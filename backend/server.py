@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from collections import deque
 from pathlib import Path
-import push, vault, cost_cycle
+import push, vault, cost_cycle, opportunity_alerts
 import observability
 from availability import Availability
 import feed
@@ -65,6 +65,7 @@ def invalidate_stream():
     global _generation
     with _lock:
         _generation+=1
+        _alerts.review({},time.time_ns()//1000000,cost_sender())
         _cost.latest.clear()
         _cost.pending.clear()
         _quotes.clear()
@@ -111,6 +112,7 @@ def record_scan():
                                       "buy_pressure", "sell_pressure", "provider_verified", "candidates")}
     with _lock:
         _history.append(sample)
+        outside_alerts(sample)
     return sample
 
 
@@ -140,6 +142,27 @@ class ValidationError(ValueError):
 
 
 _cost=cost_cycle.Monitor()
+_alerts=opportunity_alerts.Alerts()
+
+
+def cost_sender():
+    return (lambda text:push.Firebase()(text)) if os.getenv('BIST_COST_PUSH')=='1' else None
+
+
+def outside_alerts(sample):
+    now=time.time_ns()//1000000
+    if not _cost.rows or now>=_cost.until:
+        _alerts.active.clear()
+        return
+    rows=[]
+    for item in sample.get('candidates',{}).get('up',[]):
+        symbol=item['symbol']
+        if symbol not in _cost.rows and item.get('status')=='AL':
+            rows.append(_analysis.report(symbol,_quotes,_books,_trades,now,MAX_AGE_MS))
+    cash=sum(x['budget'] for x in _cost.rows.values())*10
+    selected=opportunity_alerts.select(rows,_cost.rows,now,cash)
+    _alerts.review(selected,now,cost_sender())
+
 
 
 def cost_update(symbol,now):
@@ -343,6 +366,9 @@ def accept_record(record):
             try:
                 payload["symbol"] = _symbol(payload["symbol"])
                 value = _research.ingest(payload, int(time.time()*1000))
+                if value.get('kind') in ('KAP','NEWS','EKAP','ECONOMY') and value['symbol'] in _cost.rows and time.time()*1000<_cost.until:
+                    if value['source'] in os.getenv('BIST_NEWS_SOURCES','').split(','):
+                        _alerts.news(value,time.time_ns()//1000000,cost_sender())
             except (KeyError, ValueError, TypeError, ArithmeticError) as exc:
                 raise ValidationError("invalid research record") from exc
         elif path in ("/internal/v1/order-book","/internal/v1/depth-parts"):
@@ -644,7 +670,9 @@ class Handler(BaseHTTPRequestHandler):
                             _cost.set({},now)
                         for symbol in list(_cost.rows):
                             cost_update(symbol,now)
-                        status,reply=200,dict(holdings=_cost.rows.copy(),until=_cost.until,rows=_cost.latest.copy(),alerts=os.getenv('BIST_COST_PUSH')=='1')
+                        if op!='read':_alerts.active.clear()
+                        active={k:v for k,v in _alerts.active.items() if now<v['expires_ms']}
+                        status,reply=200,dict(outside=active,holdings=_cost.rows.copy(),until=_cost.until,rows=_cost.latest.copy(),alerts=os.getenv('BIST_COST_PUSH')=='1')
             except (KeyError,TypeError,ValueError,OverflowError):
                 return self._json(400,dict(error='invalid'))
             except Exception:
