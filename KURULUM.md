@@ -98,8 +98,8 @@ Otomatik emir yolu yoktur.
 
 ## Araştırma ve alarm bağlantısı
 
-`bash check.sh` Java görüntüleme testleri için Maven Central üzerinden SHA-256
-doğrulamalı org.json 20240303 getirir. Çevrimdışı çalışmada JSON_TEST_JAR
+`bash check.sh` Java görüntüleme testleri için paketteki SHA-256
+doğrulamalı org.json 20240303 dosyasını kullanır. Çevrimdışı çalışmada JSON_TEST_JAR
 aynı JAR dosyasının tam yolunu göstermelidir. Android uygulaması sistemdeki
 JSON sınıflarını kullanır. Test kütüphanesi APK'ya eklenmez.
 

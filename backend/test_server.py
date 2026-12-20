@@ -1,10 +1,16 @@
 import unittest
 import time
+from unittest.mock import patch
 from server import validate_quote, validate_book, validate_trade, ValidationError
 
 NOW = int(time.time() * 1000)
 
 class GatewayValidationTests(unittest.TestCase):
+    def setUp(self):
+        clock=patch("server.time.time",return_value=NOW/1000)
+        clock.start()
+        self.addCleanup(clock.stop)
+
     def quote(self, **changes):
         value = {"symbol":"THYAO", "status":"LIVE", "last":300.0, "bid":299.9,
                  "ask":300.0, "volume":100000, "exchange_ts_ms":NOW,
