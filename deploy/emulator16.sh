@@ -38,6 +38,8 @@ if [[ "$(adb shell getprop ro.boot.qemu | tr -d '\r')" != 1 && "$(adb shell getp
 fi
 [[ "$(adb shell getprop ro.build.version.sdk | tr -d '\r')" == 36 ]]
 adb shell input keyevent 82
+adb shell wm size 1080x2400
+adb shell wm density 340
 adb shell settings put global window_animation_scale 0
 adb shell settings put global transition_animation_scale 0
 adb shell settings put global animator_duration_scale 0
@@ -50,8 +52,8 @@ adb exec-out cat /sdcard/bist.xml > "$RUNNER_TEMP/ui.xml"
 python3 - "$RUNNER_TEMP/ui.xml" <<'PY'
 import sys,xml.etree.ElementTree as ET
 nodes=ET.parse(sys.argv[1]).iter('node')
-labels=[n.get('text') for n in nodes]
-assert 'Mehmet Ali BIST Intelligence' in labels and 'Telefondan toplu aktarım' in labels, 'Main activity missing'
+labels=[n.get('text','').lower().replace('ı','i').replace('i̇','i') for n in nodes if n.get('package')=='com.kisiselborsa.asistani.migration']
+assert 'mehmet ali bist intelligence' in labels and 'telefondan toplu aktarim' in labels, repr(labels[:12])
 PY
 adb install -r distribution/BIST-Asistan-1.7.apk
 adb shell am start -W -n "$component"
