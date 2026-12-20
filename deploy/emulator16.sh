@@ -43,20 +43,16 @@ adb shell wm density 340
 adb shell settings put global window_animation_scale 0
 adb shell settings put global transition_animation_scale 0
 adb shell settings put global animator_duration_scale 0
+adb shell settings put secure show_ime_with_hard_keyboard 0
 adb install distribution/BIST-Asistan-1.7.apk
 component=com.kisiselborsa.asistani.migration/com.kisiselborsa.asistani.MainActivity
 adb shell am start -W -n "$component"
 sleep 6
-adb shell uiautomator dump /sdcard/bist.xml >/dev/null
-adb exec-out cat /sdcard/bist.xml > "$RUNNER_TEMP/ui.xml"
-python3 - "$RUNNER_TEMP/ui.xml" <<'PY'
-import sys,xml.etree.ElementTree as ET
-nodes=ET.parse(sys.argv[1]).iter('node')
-labels=[n.get('text','').lower().replace('ı','i').replace('i̇','i') for n in nodes if n.get('package')=='com.kisiselborsa.asistani.migration']
-assert 'mehmet ali bist intelligence' in labels and 'telefondan toplu aktarim' in labels, repr(labels[:12])
-PY
-adb install -r distribution/BIST-Asistan-1.7.apk
+python3 deploy/seed_upgrade.py seed
+adb shell am force-stop com.kisiselborsa.asistani.migration
+adb install -r distribution/BIST-Asistan-1.8.apk
 adb shell am start -W -n "$component"
 sleep 3
 adb shell pidof com.kisiselborsa.asistani.migration
-echo 'PASS API 36 install, launch, portfolio import entry, same APK reinstall and restart'
+python3 deploy/seed_upgrade.py upgrade
+echo 'PASS API 36 install 1.7, insert 123 lots, upgrade 1.8 and verify 123 lots'

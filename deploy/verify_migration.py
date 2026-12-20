@@ -10,7 +10,7 @@ APP='com.kisiselborsa.asistani.migration'
 BASE=Path(__file__).resolve().parents[1]
 
 
-def verify(apk, *, minimum=9):
+def verify(apk, *, minimum=10):
     tools=Path(os.environ['ANDROID_BUILD_TOOLS'])
     result=subprocess.check_output([tools/'apksigner','verify','--verbose','--print-certs',apk],text=True)
     ids=re.findall(r'^Signer #\d+ certificate SHA-256 digest: ([0-9a-f]{64})$',result,re.M)
@@ -31,4 +31,4 @@ def verify(apk, *, minimum=9):
 
 
 if __name__=='__main__':
-    print(verify(Path(sys.argv[1]), minimum=int(sys.argv[2]) if len(sys.argv)>2 else 9))
+    print(verify(Path(sys.argv[1]), minimum=int(sys.argv[2]) if len(sys.argv)>2 else 10))

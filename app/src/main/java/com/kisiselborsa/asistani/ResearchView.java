@@ -128,6 +128,8 @@ public final class ResearchView {
                     .append("\nDönem ").append(date(f.getLong("period_ms"))).append("\nNet borç (TL) ").append(amount(f.getDouble("net_debt")))
                     .append("\nSerbest nakit (TL) ").append(amount(f.getDouble("free_cash")))
                     .append("\nNet marj %").append(amount(f.getDouble("margin")));
+                if(f.has("sector_pct"))b.append("\n").append(f.getString("sector_label")).append(" %").append(amount(f.getDouble("sector_pct")));
+                if(f.optJSONArray("sector_missing")!=null && f.getJSONArray("sector_missing").length()>0)b.append("\nSektör ölçütü için veri eksik.");
                 if(f.optBoolean("cash_divergence")) b.append("\nKâra rağmen faaliyet nakit akışı negatif.");
                 if(f.has("growth_pct")) b.append("\nHasılat değişimi %").append(amount(f.getDouble("growth_pct")));
                 if(f.has("net_debt_equity")) b.append("\nNet borç / özkaynak ").append(amount(f.getDouble("net_debt_equity")));

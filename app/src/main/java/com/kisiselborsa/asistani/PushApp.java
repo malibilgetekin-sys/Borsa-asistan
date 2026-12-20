@@ -32,9 +32,10 @@ public class PushApp extends Application {
     }
     synchronized void pair(String host,String secret) throws Exception {
         JSONObject c=new JSONObject(ScanClient.pair(host,secret,"config","{}"));
+        if(c.has("package") && !getPackageName().equals(c.getString("package")))throw new IllegalStateException();
         init(c);
         String token=Tasks.await(FirebaseMessaging.getInstance().getToken(),30,TimeUnit.SECONDS);
-        String body=new JSONObject().put("project",c.getString("project")).put("token",token).toString();
+        String body=new JSONObject().put("package",getPackageName()).put("project",c.getString("project")).put("token",token).toString();
         if(!new JSONObject(ScanClient.pair(host,secret,"register",body)).getBoolean("registered"))
             throw new IllegalStateException();
         prefs.edit().putString("options",c.toString()).putString("registered",token).remove("renew").apply();

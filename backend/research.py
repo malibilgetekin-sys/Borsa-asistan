@@ -108,6 +108,21 @@ class Research:
             item.update(sector=row['sector'], period_ms=period, equity=row['equity'],
                         margin=100*row['income']/row['revenue'], net_debt=row['debt']-row['cash'],
                         free_cash=row['operating_cash']-row['capex'])
+            # Canonical local fields only. Missing regulatory inputs never become zero.
+            rules={'bank':('nonperforming_loans','gross_loans','Takipteki kredi oranı'),
+                   'insurance':('claims_and_expenses','earned_premiums','Bileşik oran'),
+                   'holding':('market_value','net_asset_value','Net aktif değer iskontosu'),
+                   'industry':('operating_cash','revenue','Faaliyet nakdi / satış')}
+            kind_name=item.get('sector_type')
+            if kind_name in rules:
+                x,y,label=rules[kind_name]
+                missing=[key for key in (x,y) if key not in row]
+                item['sector_missing']=missing
+                if not missing:
+                    require(number(row[x]) and number(row[y]) and row[y]>0 and (kind_name=='industry' or row[x]>=0))
+                    require(kind_name!='bank' or row[x]<=row[y])
+                    ratio=row[x]/row[y]
+                    item.update(sector_label=label,sector_pct=100*(1-ratio if kind_name=='holding' else ratio))
         elif kind == 'custody':
             rows=row['days']
             require(isinstance(rows,list) and 1<=len(rows)<=260)

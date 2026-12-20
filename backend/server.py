@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from collections import deque
 from pathlib import Path
-import push
+import push, vault, cost_cycle
 import observability
 from availability import Availability
 import feed
@@ -65,6 +65,8 @@ def invalidate_stream():
     global _generation
     with _lock:
         _generation+=1
+        _cost.latest.clear()
+        _cost.pending.clear()
         _quotes.clear()
         _books.clear()
         _akde.clear()
@@ -137,6 +139,14 @@ class ValidationError(ValueError):
     pass
 
 
+_cost=cost_cycle.Monitor()
+
+
+def cost_update(symbol,now):
+    send=(lambda text:push.Firebase()(text)) if os.getenv("BIST_COST_PUSH")=="1" else None
+    _cost.update(symbol,_analysis,_quotes,_books,_trades,_akde,now,MAX_AGE_MS,send)
+
+
 def accept_quote(payload):
     """Called under gateway lock; retry identical quotes if monitoring failed."""
     value = validate_quote(payload)
@@ -146,6 +156,7 @@ def accept_quote(payload):
     _counters["quotes_received"] += 1
     if _position_pipeline is not None:
         _position_pipeline.on_quote(value, int(time.time()*1000), MAX_AGE_MS)
+    cost_update(value["symbol"],time.time_ns()//1000000)
     return value
 
 
@@ -609,6 +620,36 @@ class Handler(BaseHTTPRequestHandler):
         self._json(404, {"error": "not_found"})
 
     def do_POST(self) -> None:  # noqa: N802
+        if self.path in ('/v1/vault','/v1/cost'):
+            secret=os.getenv('BIST_VAULT_TOKEN','')
+            if len(secret)<32 or secret in (CLIENT_TOKEN,INGEST_TOKEN,os.getenv('PAIR_TOKEN')) or not self._authorized(secret):
+                return self._json(401,dict(error='unauthorized'))
+            try:
+                data=self._body()
+                if self.path=='/v1/vault':
+                    status,reply=vault.handle(data)
+                else:
+                    op=data['op']
+                    if op not in ('watch','stop','read'):
+                        raise ValueError()
+                    rows=cost_cycle.portfolio(data) if op=='watch' else {}
+                    ticks=data.get("ticks",3)
+                    if type(ticks)!=int or not 3<=ticks<=6:raise ValueError()
+                    now=time.time_ns()//1000000
+                    with _lock:
+                        if op!='read':
+                            _cost.set(rows,now)
+                            _cost.ticks=ticks
+                        if now>=_cost.until:
+                            _cost.set({},now)
+                        for symbol in list(_cost.rows):
+                            cost_update(symbol,now)
+                        status,reply=200,dict(holdings=_cost.rows.copy(),until=_cost.until,rows=_cost.latest.copy(),alerts=os.getenv('BIST_COST_PUSH')=='1')
+            except (KeyError,TypeError,ValueError,OverflowError):
+                return self._json(400,dict(error='invalid'))
+            except Exception:
+                return self._json(503,dict(error='unavailable'))
+            return self._json(status,reply)
         if self.path in ("/v1/pair/config","/v1/pair/register"):
             secret=os.getenv("PAIR_TOKEN","")
             if len(secret)<32 or secret in (CLIENT_TOKEN,INGEST_TOKEN) or not self._authorized(secret):

@@ -59,9 +59,9 @@ jobs:
           gradle -PbistMigration=true assembleRelease lintRelease 2>&1 | tee ci-results/android.txt
           gradle assembleRelease 2>&1 | tee ci-results/legacy.txt
           export ANDROID_BUILD_TOOLS="$ANDROID_HOME/build-tools/34.0.0"
-          python3 -B deploy/verify_migration.py distribution/BIST-Asistan-1.7.apk | tee ci-results/signing.txt
+          python3 -B deploy/verify_migration.py distribution/BIST-Asistan-1.8.apk | tee ci-results/signing.txt
           mkdir -p build/phone
-          cp distribution/BIST-Asistan-1.7.apk build/phone/
+          cp distribution/BIST-Asistan-1.8.apk build/phone/
           cp deploy/migration.sha256 build/phone/certificate.txt
           (cd build/phone && sha256sum *.apk *.txt > SHA256SUMS && sha256sum -c SHA256SUMS)
 

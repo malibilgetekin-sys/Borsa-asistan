@@ -16,7 +16,13 @@ def settings():
             and re.fullmatch('[0-9]+',sender) and app.startswith('1:'+sender+':android:')
             and re.fullmatch('[A-Za-z0-9_-]{20,128}',key)):
         raise ValueError('invalid Firebase configuration')
-    return dict(project=project,app=app,sender=sender,key=key)
+    result=dict(project=project,app=app,sender=sender,key=key)
+    package=os.getenv("FCM_ANDROID_PACKAGE")
+    if package:
+        if package not in ("com.kisiselborsa.asistani","com.kisiselborsa.asistani.migration"):
+            raise ValueError("Invalid package")
+        result["package"]=package
+    return result
 
 
 def token_ok(token):
@@ -25,6 +31,8 @@ def token_ok(token):
 
 def register(data):
     path=Path(os.environ['FCM_DEVICE_FILE'])
+    if os.getenv('FCM_ANDROID_PACKAGE') and (not isinstance(data,dict) or data.get('package')!=settings()['package']):
+        raise ValueError('wrong package')
     if not isinstance(data,dict) or not token_ok(data.get('token')) or data.get('project')!=settings()['project']:
         raise ValueError('invalid pairing')
     with tempfile.NamedTemporaryFile(dir=path.parent,mode='w',delete=False) as f:

@@ -37,6 +37,8 @@ public final class ScanClient {
         if(!action.equals("config") && !action.equals("register")) throw new IllegalArgumentException();
         return request(new URL(endpoint(origin),"/v1/pair/"+action),token,body);
     }
+    static String cost(String origin,String token,String body)throws Exception{return request(new URL(endpoint(origin),"/v1/cost"),token,body);}
+    static String vault(String origin,String token,String body)throws Exception{return request(new URL(endpoint(origin),"/v1/vault"),token,body);}
     private static String request(URL url,String token,String body) throws Exception {
         if(!token.matches("[!-~]{1,4096}")) throw new IllegalArgumentException();
         HttpsURLConnection conn=(HttpsURLConnection)url.openConnection();
