@@ -26,7 +26,12 @@ public final class ScanClient {
     }
 
     public static String load(String origin,String token,String path) throws Exception {
-        return request(route(origin,path),token,null);
+        URL endpoint=route(origin,path);
+        try{return request(endpoint,token,null);}
+        catch(ConnectException | SocketTimeoutException | UnknownHostException ex){
+            Thread.sleep(750);
+            return request(endpoint,token,null);
+        }
     }
     public static String pair(String origin,String token,String action,String body) throws Exception {
         if(!action.equals("config") && !action.equals("register")) throw new IllegalArgumentException();

@@ -37,6 +37,7 @@ public class MainActivity extends Activity {
             return;
         }
         draw();
+        if(b==null && "bist.alerts".equals(getIntent().getAction()))alertHistory();
     }
     private boolean load(){
         try { items=new JSONArray(getSharedPreferences(PREF,0).getString(KEY,"[]")); }
@@ -68,16 +69,24 @@ public class MainActivity extends Activity {
         root.setPadding(dp(18),dp(18),dp(18),dp(24));
         root.setBackgroundColor(0xFFF5F7F6); scroll.addView(root);
         root.addView(text("Mehmet Ali BIST Intelligence",24,true));
-        root.addView(text("Portföy ve gecikmeli piyasa verisi · 1.6 geliştirme",14,false));
+        root.addView(text("Portföy ve gecikmeli piyasa verisi · 1.7 · Kural tabanlı analiz",14,false));
         summary=text("",16,true); summary.setPadding(dp(12),dp(12),dp(12),dp(12));
         summary.setBackgroundColor(0xFFE2EEE8); root.addView(summary);
         dataStatus=text(buildSavedDataStatus(),13,false);
         root.addView(dataStatus);
+        root.addView(text("Yeni kayıt için işlem geçmişini, başlangıç bakiyesi için hisse eklemeyi kullanın.",14,false));
+        if(canImport()){
+            root.addView(button("Telefondan toplu aktarım",this::pasteBook));
+            root.addView(button("Şifreli yedekten geri yükle",()->backupDialog(false)));
+        }
+        root.addView(button("İşlem geçmişi ve nakit",this::journalDialog));
+        root.addView(button("Şifreli portföy yedeği al",()->backupDialog(true)));
         if(getPackageName().endsWith(".migration") && canImport()){
             root.addView(text("Ayrı geçiş uygulaması · Eski uygulama korunur. Bildirimler yeniden eşleştirilmelidir.",14,true));
             root.addView(button("Yerel portföy kopyasını aç",()->startActivityForResult(
                 new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"),610)));
         }
+        root.addView(button("Bildirim geçmişi ve izinler",this::alertHistory));
         root.addView(button("Telefon bildirimlerini eşleştir",this::pairDialog));
         root.addView(button("Piyasa taraması · deneysel",this::scanDialog));
         root.addView(button("Risk ve lot hesabı",this::riskDialog));
@@ -158,6 +167,7 @@ public class MainActivity extends Activity {
                     for(String k:new String[]{"metrics","asOf","quoteEpochSeconds","change","sma20","rsi14","macd","macdSignal","macdHistogram","support","resistance"})
                         if(old.has(k))o.put(k,old.opt(k));
                 }
+                if(old.has("charges"))o.put("charges",old.getDouble("charges")+l*co*getSharedPreferences(PREF,0).getFloat("buyFeeRate",0));
                 items.put(found,o);
             } else items.put(o);
             save(); code.setText("");lot.setText("");cost.setText("");price.setText("");refresh();
@@ -173,9 +183,16 @@ public class MainActivity extends Activity {
         dataStatus.setText(R.string.loading);
         refresh();
         executor.execute(()->{
+            long deadline=System.nanoTime()+TimeUnit.SECONDS.toNanos(90);
             int ok=0, fail=0;
             for(int i=0;i<snapshot.length();i++){
                 if(Thread.currentThread().isInterrupted()) return;
+                if(System.nanoTime()>deadline){
+                    fail+=snapshot.length()-i;
+                    for(int j=i;j<snapshot.length();j++)try{snapshot.getJSONObject(j).put("quoteStatus","unavailable");}
+                        catch(JSONException ignored){}
+                    break;
+                }
                 try{
                     JSONObject item=snapshot.getJSONObject(i);
                     Quote q=fetchQuote(item.getString("code"));
@@ -355,6 +372,7 @@ public class MainActivity extends Activity {
         if(page+1<pages) nav.addView(button("Sonraki",()->{page++;refresh();}));
         list.addView(nav);
         SharedPreferences fees=getSharedPreferences(PREF,0);
+        double basisCharges=0;
         double buyFeeRate=fees.getFloat("buyFeeRate",0f);
         double sellFeeRate=fees.getFloat("sellFeeRate",0f);
         double verifiedValue=0, verifiedBasis=0, unverifiedBasis=0, unverifiedLots=0;
@@ -364,7 +382,8 @@ public class MainActivity extends Activity {
                 double l=o.getDouble("lot"),c=o.getDouble("cost"),p=o.optDouble("price",0),v=l*p,b=l*c;
                 String quoteStatus=o.optString("quoteStatus","manual_unverified");
                 boolean verified=isCurrentVerifiedQuote(o) && p>0 && Numbers.finite(v) && b>0 && Numbers.finite(b);
-                if(verified){ verifiedValue+=v; verifiedBasis+=b; }
+                double paid=o.optDouble("charges",b*buyFeeRate);
+                if(verified){ basisCharges+=paid; verifiedValue+=v; verifiedBasis+=b; }
                 else { unverifiedBasis+=b; unverifiedLots+=l; }
                 if(!o.optString("code").contains(filter)) continue;
                 int index=matched++;
@@ -372,12 +391,12 @@ public class MainActivity extends Activity {
                 LinearLayout card=new LinearLayout(this);card.setOrientation(LinearLayout.VERTICAL);
                 card.setPadding(dp(10),dp(8),dp(10),dp(8));card.setBackgroundColor(0xFFFFFFFF);
                 card.addView(text(o.getString("code")+" · "+String.format(Locale.US,"%.0f lot",l),16,true));
-                if(c>0) card.addView(text(String.format(Locale.US,"Komisyonlu başabaş ≈ %.4f TL",PortfolioMath.breakEven(c,buyFeeRate,sellFeeRate)),14,true));
+                if(c>0) card.addView(text(String.format(Locale.US,"Komisyonlu başabaş ≈ %.4f TL",PortfolioMath.breakEven(c,paid/b,sellFeeRate)),14,true));
                 String priceLabel=verified?String.format(Locale.US,"%.2f TL",p):
                         (p>0?String.format(Locale.US,"%.2f TL (doğrulanmamış)",p):"Henüz fiyat yok");
                 if(verified){
                     double grossPL=v-b;
-                    double estimatedNetPL=(v-(v*sellFeeRate))-(b+(b*buyFeeRate));
+                    double estimatedNetPL=(v-(v*sellFeeRate))-(b+paid);
                     double plPct=b>0?(grossPL/b)*100.0:0;
                     card.addView(text(String.format(Locale.US,"Ort. maliyet %.2f TL | Son kapanış %.2f TL\nBrüt K/Z: %+.2f TL (%+.2f%%)\nKomisyon tahmini sonrası net K/Z: %+.2f TL",c,p,grossPL,plPct,estimatedNetPL),14,false));
                 }else{
@@ -417,10 +436,152 @@ public class MainActivity extends Activity {
             return;
         }
         double pl=verifiedValue-verifiedBasis;
-        double netPL=(verifiedValue-(verifiedValue*sellFeeRate))-(verifiedBasis+(verifiedBasis*buyFeeRate));
+        double netPL=(verifiedValue-(verifiedValue*sellFeeRate))-(verifiedBasis+basisCharges);
         summary.setText(String.format(Locale.US,
                 "Doğrulanmış gecikmeli fiyatlı portföy değeri: %.2f TL\nDoğrulanmış hisselerin maliyeti: %.2f TL\nBrüt K/Z: %+.2f TL\nKomisyon tahmini sonrası net K/Z: %+.2f TL\n\nFiyatı doğrulanmamış / güncellemesi başarısız: %.0f lot · %.2f TL maliyet (toplama dahil değil)",
                 verifiedValue,verifiedBasis,pl,netPL,unverifiedLots,unverifiedBasis));
+    }
+    private void notice(String s){Toast.makeText(this,s,Toast.LENGTH_LONG).show();}
+    private LinearLayout column(){
+        LinearLayout f=new LinearLayout(this);f.setOrientation(LinearLayout.VERTICAL);
+        f.setPadding(dp(16),dp(8),dp(16),dp(8));return f;
+    }
+    private JSONObject localBook() throws JSONException{
+        SharedPreferences p=getSharedPreferences(PREF,0);
+        JSONObject book=new JSONObject().put("schema",2).put("items",new JSONArray(items.toString()))
+            .put("history",new JSONArray(p.getString("history","[]")));
+        for(String key:new String[]{"buyFeeRate","sellFeeRate"})if(p.contains(key))book.put(key,(double)p.getFloat(key,0));
+        if(p.contains("cash"))book.put("cash",Double.parseDouble(p.getString("cash","")));
+        return book;
+    }
+    private void storeBook(JSONObject book) throws JSONException{
+        if(updatingQuotes)throw new IllegalStateException();
+        SharedPreferences.Editor e=getSharedPreferences(PREF,0).edit();
+        JSONArray rows=book.getJSONArray("items");
+        e.putString(KEY,rows.toString()).putString("history",book.getJSONArray("history").toString());
+        for(String key:new String[]{"buyFeeRate","sellFeeRate"})if(book.has(key))e.putFloat(key,(float)book.getDouble(key));
+        if(book.has("cash"))e.putString("cash",Double.toString(book.getDouble("cash")));
+        if(!e.commit())throw new IllegalStateException();
+        items=rows;recreate();
+    }
+    private void previewBook(JSONObject doc) throws JSONException{
+        if(!canImport()){notice("Aktarım yalnızca boş portföye yapılır.");return;}
+        JSONArray rows=doc.getJSONArray("items");
+        StringBuilder b=new StringBuilder(Journal.overview(doc));
+        for(int i=0;i<rows.length();i++){
+            JSONObject row=rows.getJSONObject(i);
+            b.append("\n").append(row.getString("code")).append(" · ").append(row.getLong("lot"))
+                .append(" lot × ").append(row.getDouble("cost")).append(" TL");
+        }
+        TextView details=text(b.toString(),15,false);
+        ScrollView scroll=new ScrollView(this);scroll.addView(details);
+        new AlertDialog.Builder(this).setTitle(rows.length()+" kayıt · eski listeyle karşılaştırın")
+            .setView(scroll).setNegativeButton("Vazgeç",null).setPositiveButton("Kontrol ettim, aktar",(d,w)->{
+                try{if(canImport())storeBook(doc);else notice("Dolu portföy değiştirilemez.");}
+                catch(Exception ex){notice("Kayıt doğrulanamadı. Eski uygulamayı silmeyin.");}
+            }).show();
+    }
+    private void pasteBook(){
+        LinearLayout f=column();
+        f.addView(text("Eski uygulamayı açık tutun. Her satıra kod, lot ve komisyonsuz birim maliyet yazın. Örnek biçim ABC 100 12,50. Eski uygulamadan otomatik okuma yapılmaz.",15,false));
+        EditText input=new EditText(this);input.setMinLines(5);input.setSingleLine(false);input.setSaveEnabled(false);
+        f.addView(input);
+        f.addView(button("Listeyi denetle",()->{
+            try{previewBook(Journal.paste(input.getText().toString()).put("history",new JSONArray()));}
+            catch(Exception e){notice("Satırları kontrol edin. Aynı kod iki kez girilemez.");}
+        }));
+        showForm("Telefondan toplu aktarım",f);
+    }
+    private void journalDialog(){
+        LinearLayout f=column();
+        Spinner type=new Spinner(this);
+        type.setAdapter(new ArrayAdapter<String>(this,android.R.layout.simple_spinner_dropdown_item,
+            new String[]{"Alış","Satış","Temettü","Nakit bakiyesi","Bakiye düzeltmesi"}));
+        f.addView(text("Yalnız gerçekleşmiş hareketler. Emir gönderilmez. Nakit için sadece tutarı girin. Düzeltme lot ve ortalamayı değiştirir. Vergi ve diğer masrafları toplam TL girin.",14,false));
+        f.addView(type);
+        EditText symbol=field("Hisse",InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS);
+        EditText quantity=field("Lot",InputType.TYPE_CLASS_NUMBER);
+        int numeric=InputType.TYPE_CLASS_NUMBER|InputType.TYPE_NUMBER_FLAG_DECIMAL;
+        EditText unit=field("Birim fiyat, hisse başı temettü veya nakit TL",numeric);
+        EditText extra=field("Ek masraf ve vergi TL",numeric);
+        f.addView(symbol);f.addView(quantity);f.addView(unit);f.addView(extra);
+        f.addView(button("Hareketi incele",()->{
+            try{
+                String kind=type.getSelectedItem().toString();
+                boolean cash=kind.equals("Nakit bakiyesi");
+                if(cash && (symbol.length()+quantity.length()+extra.length()>0))throw new IllegalArgumentException();
+                JSONObject before=localBook();
+                JSONObject after=Journal.apply(before,UUID.randomUUID().toString(),kind,
+                    symbol.getText().toString().trim().toUpperCase(Locale.ROOT),cash?0:Long.parseLong(quantity.getText().toString()),
+                    number(unit.getText().toString()),extra.length()==0?0:number(extra.getText().toString()),System.currentTimeMillis());
+                new AlertDialog.Builder(this).setTitle("Gerçekleştiğini onaylıyor musunuz?")
+                    .setMessage(Journal.overview(after).split("\n\n",3)[0]+"\n"+Journal.overview(after).split("\n\n",3)[1])
+                    .setNegativeButton("İptal",null).setPositiveButton("Kaydet",(d,w)->{
+                        try{
+                            if(!before.toString().equals(localBook().toString()))throw new IllegalStateException();
+                            storeBook(after);
+                        }catch(Exception invalid){notice("Portföy değişti veya yazılamadı. Kayıtları kontrol edin.");}
+                    }).show();
+            }catch(Exception ex){notice("Kod, lot, tutar ve kullanılabilir bakiyeyi kontrol edin.");}
+        }));
+        try{f.addView(text(Journal.overview(localBook()),15,false));}catch(Exception e){notice("Geçmiş okunamadı.");}
+        showForm("İşlem geçmişi ve nakit",f);
+    }
+    private void backupDialog(boolean write){
+        if(Build.VERSION.SDK_INT<26){notice("Şifreli yedek için Android 8 veya üstü gerekir.");return;}
+        Intent pick=new Intent(write?Intent.ACTION_CREATE_DOCUMENT:Intent.ACTION_OPEN_DOCUMENT)
+            .addCategory(Intent.CATEGORY_OPENABLE).setType(write?"application/octet-stream":"*/*");
+        if(write)pick.putExtra(Intent.EXTRA_TITLE,"BIST-Portfoy.bist");
+        try{startActivityForResult(pick,write?611:612);}
+        catch(ActivityNotFoundException e){notice("Dosya seçici bulunamadı.");}
+    }
+    private void backupPassword(android.net.Uri uri,boolean write){
+        LinearLayout f=column();
+        f.addView(text("En az 12 karakter. Parola kurtarılamaz. Portföy, hareketler, nakit ve komisyonlar dahildir. Erişim bilgileri dahil değildir.",14,false));
+        EditText pass=field("Yedek parolası",InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        EditText again=field("Parolayı tekrarla",InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        pass.setSaveEnabled(false);again.setSaveEnabled(false);f.addView(pass);if(write)f.addView(again);
+        AlertDialog dialog=new AlertDialog.Builder(this).setTitle(write?"Şifreli yedek":"Geri yükle")
+            .setView(f).setNegativeButton("İptal",null).setPositiveButton("Devam",null).show();
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
+            String secret=pass.getText().toString();
+            if(secret.length()<12 || (write && !secret.equals(again.getText().toString()))){notice("Parolayı kontrol edin.");return;}
+            final String raw;
+            try{raw=write?localBook().toString():"";}catch(Exception e){notice("Portföy okunamadı.");return;}
+            dialog.dismiss();
+            network.execute(()->{
+                try{
+                    if(write){
+                        byte[] bytes=BackupBox.process(raw.getBytes("UTF-8"),secret.toCharArray(),true);
+                        try(OutputStream stream=getContentResolver().openOutputStream(uri,"wt")){stream.write(bytes);}
+                        if(!Arrays.equals(bytes,readBackup(uri))) throw new IOException();
+                        main.post(()->notice("Şifreli yedek yazıldı ve doğrulandı."));
+                    }else{
+                        JSONObject doc=new JSONObject(new String(BackupBox.process(readBackup(uri),secret.toCharArray(),false),"UTF-8"));
+                        if(doc.getInt("schema")!=2)throw new IOException();
+                        if(doc.getJSONArray("items").length()>0){
+                            new PortfolioTransfer(new JSONObject(doc.toString()).put("schema",1).toString());
+                            for(int i=0;i<doc.getJSONArray("items").length();i++){
+                                JSONObject row=doc.getJSONArray("items").getJSONObject(i);
+                                row.put("quoteStatus","awaiting_quote").put("price",0).put("priceSource","none");
+                            }
+                        }
+                        main.post(()->{if(!isDestroyed()&&!isFinishing())try{previewBook(doc);}catch(Exception e){notice("Yedek biçimi hatalı.");}});
+                    }
+                }catch(Exception e){main.post(()->notice("Yedek doğrulanamadı. Dosyayı ve parolayı kontrol edin."));}
+            });
+        });
+    }
+    private byte[] readBackup(android.net.Uri uri) throws IOException{
+        try(InputStream in=getContentResolver().openInputStream(uri)){
+            ByteArrayOutputStream out=new ByteArrayOutputStream();
+            byte[] buf=new byte[8192];int n;
+            while((n=in.read(buf))!=-1){
+                if(out.size()+n>BackupBox.LIMIT)throw new IOException();
+                out.write(buf,0,n);
+            }
+            return out.toByteArray();
+        }
     }
     private boolean canImport(){
         return items!=null && items.length()==0 && !updatingQuotes &&
@@ -429,6 +590,9 @@ public class MainActivity extends Activity {
 
     @Override protected void onActivityResult(int request,int result,Intent selected){
         super.onActivityResult(request,result,selected);
+        if((request==611||request==612) && result==RESULT_OK && selected!=null && selected.getData()!=null){
+            backupPassword(selected.getData(),request==611);return;
+        }
         if(request!=610 || result!=RESULT_OK || selected==null || selected.getData()==null ||
                 !getPackageName().endsWith(".migration") || !canImport()) return;
         executor.execute(()->{
@@ -465,6 +629,35 @@ public class MainActivity extends Activity {
         if(dataStatus!=null && !updatingQuotes){refresh();dataStatus.setText(buildSavedDataStatus());}
     }
     @Override protected void onDestroy(){super.onDestroy();network.shutdownNow();executor.shutdownNow();}
+    private void alertHistory(){
+        LinearLayout f=column();
+        NotificationManager manager=getSystemService(NotificationManager.class);
+        boolean blocked=Build.VERSION.SDK_INT>=24 && !manager.areNotificationsEnabled();
+        if(Build.VERSION.SDK_INT>=26){
+            NotificationChannel channel=manager.getNotificationChannel("position");
+            blocked|=channel!=null && channel.getImportance()==NotificationManager.IMPORTANCE_NONE;
+        }
+        boolean battery=getSystemService(PowerManager.class).isIgnoringBatteryOptimizations(getPackageName());
+        f.addView(text((blocked?"Bildirimler engelli":Build.VERSION.SDK_INT<24?"Bildirim iznini kontrol edin":"Bildirimler açık")+
+            (battery?" · Pil kısıtlaması dışında":" · Pil optimizasyonu etkin"),15,true));
+        if(getSharedPreferences("push",0).getBoolean("renew",false))
+            f.addView(text("Cihaz belirteci değişti. Lütfen yeniden eşleştirin.",15,true));
+        f.addView(button("Uygulama ayarlarını aç",()->{
+            try{startActivity(new Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                android.net.Uri.parse("package:"+getPackageName())));}catch(ActivityNotFoundException e){notice("Ayarlar açılamadı.");}
+        }));
+        f.addView(text("Yalnız uygulamanın aldığı bildirimler. Arka planda doğrudan Android tarafından gösterilenler listelenmeyebilir.",14,false));
+        try{
+            JSONArray log=new JSONArray(getSharedPreferences("alerts",0).getString("recent","[]"));
+            java.text.SimpleDateFormat df=new java.text.SimpleDateFormat("dd.MM.yyyy HH:mm",Locale.US);
+            df.setTimeZone(TimeZone.getTimeZone("Europe/Istanbul"));
+            for(int i=log.length()-1;i>=0;i--){
+                JSONObject row=log.getJSONObject(i);
+                f.addView(text(df.format(new Date(row.getLong("time")))+" · "+row.getString("body"),14,false));
+            }
+        }catch(JSONException e){notice("Bildirim geçmişi okunamadı.");}
+        showForm("Bildirimler · İstanbul saati",f);
+    }
     private void pairDialog(){
         if(Build.VERSION.SDK_INT>=33 && checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)
                 !=android.content.pm.PackageManager.PERMISSION_GRANTED){
@@ -475,6 +668,7 @@ public class MainActivity extends Activity {
         form.setOrientation(LinearLayout.VERTICAL);
         form.addView(text("Yalnızca kendi HTTPS sunucunuzu kullanın. Eşleştirme bu sunucudaki önceki telefonu değiştirir.",14,false));
         EditText host=field("https://sunucu",InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_URI);
+        host.setText(getSharedPreferences("connection",0).getString("origin",""));
         EditText secret=field("Eşleştirme anahtarı",InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD);
         secret.setSaveEnabled(false);
         form.addView(host); form.addView(secret);
@@ -486,6 +680,7 @@ public class MainActivity extends Activity {
             network.execute(()->{
                 try{
                     ((PushApp)getApplication()).pair(url,key);
+                    getSharedPreferences("connection",0).edit().putString("origin",url).apply();
                     main.post(()->result.setText(R.string.paired));
                 }catch(Exception failure){
                     main.post(()->{result.setText(R.string.pair_error);pair.setEnabled(true);});
@@ -528,6 +723,7 @@ public class MainActivity extends Activity {
         LinearLayout form=new LinearLayout(this);
         form.setOrientation(LinearLayout.VERTICAL);
         EditText host=field("https://sunucu",InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_URI);
+        host.setText(getSharedPreferences("connection",0).getString("origin",""));
         EditText secret=field("İstemci erişim anahtarı",InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD);
         secret.setSaveEnabled(false);
         form.addView(host);
@@ -558,6 +754,7 @@ public class MainActivity extends Activity {
             network.execute(()->{
                 try {
                     JSONObject data=new JSONObject(ScanClient.load(origin,token,path));
+                    getSharedPreferences("connection",0).edit().putString("origin",origin).apply();
                     String body=selected==4?ResearchView.outside(data,holdings):ResearchView.render(selected,symbol,data);
                     main.post(()->view.setText(body));
                 } catch(Exception e){

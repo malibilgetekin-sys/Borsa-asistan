@@ -82,6 +82,15 @@ class Research:
             require(word(row['sector']) and row['currency']=='TRY')
             period = row['period_ms']
             require(type(period) is int and 0 < period <= ts and ts-period <= 180*DAY)
+            if 'published_ms' in row:
+                require(type(row['published_ms']) is int and period<=row['published_ms']<=ts)
+                item['published_ms']=row['published_ms']
+            if row.get('inflation_adjusted') is not None:
+                require(type(row['inflation_adjusted']) is bool)
+                item['inflation_adjusted']=row['inflation_adjusted']
+            if 'sector_type' in row:
+                require(row['sector_type'] in ('industry','bank','insurance','holding','other'))
+                item['sector_type']=row['sector_type']
             fields = ('revenue','income','equity','debt','cash','operating_cash','capex')
             require(all(number(row[k]) for k in fields))
             require(row['revenue']>0 and min(row['cash'],row['debt'],row['capex'])>=0)
@@ -175,12 +184,16 @@ class Research:
             if not row:
                 continue
             age=180*DAY if kind=='financial' else 7*DAY if kind in ('MKK','candles') else DAY
+            if kind=='financial' and now-row['period_ms']>age:
+                continue
             if not 0<=now-row.get('as_of',row['available_ms'])<=age:
                 continue
             out[kind]=dict(row)
             if kind=='financial':
                 peers=[v for (s,k),v in self.latest.items() if k==kind and s!=symbol
                        and v['months']==row['months'] and v['sector']==row['sector'] and v['period_ms']==row['period_ms']
+                       and v.get('inflation_adjusted')==row.get('inflation_adjusted')
+                       and v.get('sector_type')==row.get('sector_type')
                        and v['source']==row['source'] and 0<=now-v['available_ms']<=age]
                 out[kind]['peer_count']=len(peers)
                 if len(peers)>=3:

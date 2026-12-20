@@ -51,8 +51,19 @@ def metadata(record, catalog, symbol):
             require(type(source['calendar_ytd']) is bool)
     require(all(local[k] == supplied[k] for k in keys if k in local and k in supplied))
     m = {k: local.get(k, supplied.get(k)) for k in keys}
-    require(m['currency']=='TRY' and m['unit']==1 and m['calendar_ytd'] is True)
+    require(m['currency']=='TRY' and m['unit'] in (1,1000,1000000) and m['calendar_ytd'] is True)
     require(isinstance(m['sector'], str) and SECTOR.fullmatch(m['sector']) and m['sector'].strip())
+    for key in ('published_ms','inflation_adjusted','sector_type'):
+        if key in local or key in supplied:
+            if key in local and key in supplied:
+                require(local[key]==supplied[key])
+            m[key]=local.get(key,supplied.get(key))
+    if 'published_ms' in m:
+        require(type(m['published_ms']) is int and 0<m['published_ms']<=record['observed_ms'])
+    if 'inflation_adjusted' in m:
+        require(type(m['inflation_adjusted']) is bool)
+    if 'sector_type' in m:
+        require(m['sector_type'] in ('bank','insurance','holding','industry','other'))
     return m
 
 
@@ -63,7 +74,7 @@ def incomplete(record, catalog, symbol):
     local = catalog.get(symbol,{})
     if not isinstance(supplied,dict) or not isinstance(local,dict):
         return ['format']
-    checks = dict(currency=lambda x:x=='TRY', unit=lambda x:type(x) is int and x==1,
+    checks = dict(currency=lambda x:x=='TRY', unit=lambda x:type(x) is int and x in (1,1000,1000000),
                   calendar_ytd=lambda x:x is True,
                   sector=lambda x:isinstance(x,str) and bool(SECTOR.fullmatch(x) and x.strip()))
     return [k for k,valid in checks.items() if not valid(local.get(k,supplied.get(k))) or
@@ -109,6 +120,7 @@ def publish(base, dest, gid):
         pass
     except (ValueError,KeyError,TypeError,AttributeError,OSError,ArithmeticError,RecursionError):
         result['rejected'] += 1
+    result['rejected_financial']=[]
     result['events'] = []
     for channel in ('KAP','FRKS'):
         try:
@@ -133,7 +145,7 @@ def publish(base, dest, gid):
                     meta = metadata(record, catalog, symbol)
                 except (ValueError, TypeError, KeyError, AttributeError):
                     result['previews'][symbol] = preview(record, symbol, now)
-                    result['previews'][symbol]['required'] = incomplete(record,catalog,symbol)
+                    result['previews'][symbol]['required'] = incomplete(record,catalog,symbol) or ['format']
                     result['pending'].append(symbol)
                     continue
                 result['metadata'][symbol] = meta
@@ -142,6 +154,8 @@ def publish(base, dest, gid):
             result['rows'].append(row)
         except (ValueError, KeyError, TypeError, AttributeError, IndexError, OSError, ArithmeticError, RecursionError):
             result['rejected'] += 1
+            if kind=='financial':
+                result['rejected_financial'].append(symbol)
     with tempfile.NamedTemporaryFile(dir=dest.parent, delete=False) as f:
         tmp = Path(f.name)
         try:

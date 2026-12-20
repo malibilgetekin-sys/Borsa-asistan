@@ -56,22 +56,41 @@ jobs:
       - name: APK oluştur
         run: |
           python3 -B deploy/phone_test.py 2>&1 | tee ci-results/transfer.txt
-          gradle -PbistMigration=true assembleDebug
-          gradle assembleDebug lintDebug assembleRelease 2>&1 | tee ci-results/android.txt
-          "$ANDROID_HOME/build-tools/34.0.0/apksigner" verify app/build/outputs/apk/debug/app-debug.apk
+          gradle -PbistMigration=true assembleRelease lintRelease 2>&1 | tee ci-results/android.txt
+          gradle assembleRelease 2>&1 | tee ci-results/legacy.txt
+          export ANDROID_BUILD_TOOLS="$ANDROID_HOME/build-tools/34.0.0"
+          python3 -B deploy/verify_migration.py distribution/BIST-Asistan-1.7.apk | tee ci-results/signing.txt
+          mkdir -p build/phone
+          cp distribution/BIST-Asistan-1.7.apk build/phone/
+          cp deploy/migration.sha256 build/phone/certificate.txt
+          (cd build/phone && sha256sum *.apk *.txt > SHA256SUMS && sha256sum -c SHA256SUMS)
+
+      - name: Android 16 kurulum denemesi
+        timeout-minutes: 10
+        run: |
+          bash deploy/emulator16.sh 2>&1 | tee ci-results/emulator.txt || { echo "::error::$(tail -5 ci-results/emulator.txt | tr '\n' ' ')"; exit 1; }
+          echo "::notice::$(tail -1 ci-results/emulator.txt)"
 
       - name: Paket ve geri dönüş testleri
         run: |
           python3 deploy/package.py
           python3 -B deploy/upgrade_test.py 2>&1 | tee ci-results/upgrade.txt
           (cd build/BIST-Server-576 && sha256sum -c SHA256SUMS)
-          ANDROID_BUILD_TOOLS="$ANDROID_HOME/build-tools/34.0.0" python3 -B deploy/sign_test.py | tee ci-results/signing.txt
+          python3 -B deploy/load_test.py 5 | tee ci-results/performance.txt
           mkdir -p build/source
           cp 'BIST_ASISTAN_ANDROID_PROJE_YENI(1).zip' build/source/
           python3 -m zipfile -t build/source/*.zip
           (cd build/source && sha256sum *.zip > SHA256SUMS && sha256sum -c SHA256SUMS)
-          sha256sum build/{BIST-Server-576,source}/SHA256SUMS | tee ci-results/manifests.txt
+          sha256sum build/{BIST-Server-576,source,phone}/SHA256SUMS | tee ci-results/manifests.txt
           (cd ci-results && sha256sum *.txt > SHA256SUMS && sha256sum -c SHA256SUMS)
+
+      - name: Ayrı telefon paketini yükle
+        if: github.event_name != 'pull_request' && !inputs.publish_verified
+        uses: actions/upload-artifact@v4
+        with:
+          name: BIST-Android-APK
+          if-no-files-found: error
+          path: build/phone/
 
       - name: Test sonuçlarını yükle
         if: github.event_name != 'pull_request'

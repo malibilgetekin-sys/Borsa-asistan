@@ -10,6 +10,8 @@ def decide(report, quote, pressure, ctx, held, verified):
     t, f = report.get('candles'), report.get('financial')
     if verified is not True or not all((t,f,quote,pressure,ctx)):
         return wait
+    if f.get('sector_type') in ('bank','insurance','holding'):
+        return dict(status='BEKLE',reason='Sektöre özgü karşılaştırılabilir finansal ölçütler eksik')
     if not ctx['continuous'] or not all(row['source']==quote['source'] for row in (t,pressure,ctx)):
         return wait
     price=quote['ask']
@@ -158,4 +160,9 @@ class AnalysisService:
             out['reentry']=monitor(symbol,quote,trades.get(symbol,[]),now,age,*plan[1:],exit_ts=plan[0],continuous=ctx['continuous'],slippage=self.reentry_slippage)
         out['provider_verified']=verified
         out.update(decide(out,quote,rows[0] if rows else None,ctx,held,verified))
+        if verified and 'scenario_stop' in out:
+            out.update(engine='rules', price=quote['ask'], source=quote['source'],
+                       evidence_ms=quote['exchange_ts_ms'],
+                       expires_ms=min(ctx['available_ms'],quote['exchange_ts_ms'],books[symbol]['exchange_ts_ms'])+age,
+                       cancel_if='Veri kesintisi, seans değişimi veya alış-satış koşullarının bozulması')
         return out

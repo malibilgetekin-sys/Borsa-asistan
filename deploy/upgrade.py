@@ -95,7 +95,7 @@ sys.path.insert(0, {str(release/'backend')!r})
 env = os.environ
 env['BIST_RELEASE'] = {tag!r}
 env.setdefault('BIST_EXPECTED_COUNT', '576')
-if env['BIST_EXPECTED_COUNT'] != '576':
+if int(env['BIST_EXPECTED_COUNT']) not in range(1,10001):
     raise SystemExit('BIST_EXPECTED_COUNT')
 env.setdefault('SCAN_INTERVAL_SECONDS', '2')
 for key in ('FI_CACHE','FI_TOKEN_FILE','FI_METADATA'):
@@ -113,6 +113,10 @@ runpy.run_path(sys.path[0]+'/server.py', run_name='__main__')
 Wants={unit}
 After={unit}
 [Service]
+Restart=on-failure
+RestartSec=5
+LogRateLimitIntervalSec=30s
+LogRateLimitBurst=100
 BindReadOnlyPaths={release}/entry.py:{BASE}/server.py
 InaccessiblePaths=-/opt/bist/forinvest-test
 """.encode()
@@ -194,7 +198,7 @@ def activate(drop, config, tag, port, timeout=35, worker=None):
         while time.monotonic() < end:
             state = probe(port)
             if state and state.get('release') == expected and (
-                    not expected or (state.get('scan_ok') and state.get('universe') == 576)):
+                    not expected or (state.get('scan_ok') and 0 < state.get('universe',0) <= 10000)):
                 successes += 1
                 if successes >= 3:
                     require(before <= inspect_units(), 'Zamanlayıcı kaybı')
@@ -228,7 +232,7 @@ def activate(drop, config, tag, port, timeout=35, worker=None):
         except BaseException as exc:
             raise RuntimeError('Geri yükleme doğrulanamadı. bist-gateway servisini kontrol edin') from exc
         raise RuntimeError('Güncelleme başarısız. Önceki sürüm geri yüklendi') from None
-    print('576 sembol tarandı. Ağ geçidi ve servisler etkin.', tag)
+    print('Sembol taraması, ağ geçidi ve servis kontrolleri başarılı.', tag)
 
 
 def main():
@@ -248,6 +252,15 @@ def main():
                 not any(p.pw_gid==group.gr_gid and p.pw_name!='bist' for p in pwd.getpwall()),
                 'Paylaşımsız bist grubu gerekli')
         port = port_for_gateway()
+        wanted=hashlib.sha256((Path(__file__).resolve().parent/'SHA256SUMS').read_bytes()).hexdigest()
+        current=probe(port)
+        if current.get('release')==wanted and current.get('scan_ok'):
+            inspect_units()
+            unit=re.search(rb'Wants=(bist576-export-[a-z0-9_-]+\.service)',DROP.read_bytes())
+            require(unit,'Aktarım servisi bulunamadı')
+            system('is-active','--quiet',unit[1].decode())
+            print('Bu sürüm zaten çalışıyor. Yeniden başlatılmadı.')
+            return
         DROP.parent.mkdir(exist_ok=True)
         require(not DROP.is_symlink(), 'Geçersiz ayar bağlantısı')
         tag, config = stage(Path(__file__).resolve().parent, ROOT)

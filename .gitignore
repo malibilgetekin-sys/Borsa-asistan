@@ -16,3 +16,6 @@ service-account*.json
 *.pem
 *.token
 .venv/
+
+*.apk.idsig
+*.p12

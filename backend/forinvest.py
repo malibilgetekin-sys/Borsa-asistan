@@ -46,7 +46,7 @@ def headlines(items,now,channel):
 
 def market_snapshot(items, now):
     """ForInvest marketData projections have no proof of an undelayed stream."""
-    require(isinstance(items,list) and len(items)<=576)
+    require(isinstance(items,list) and len(items)<=10000)
     result={}
     for item in items:
         symbol=item['Code']
@@ -99,7 +99,7 @@ def lines(rows):
 def financial(data,symbol,observed,metadata):
     """Require confirmed reporting units, sector and cumulative calendar-year scope."""
     meta=metadata[symbol]
-    require(meta['currency']=='TRY' and type(meta['unit']) is int and meta['unit']==1 and meta['calendar_ytd'] is True)
+    require(meta['currency']=='TRY' and type(meta['unit']) is int and meta['unit'] in (1,1000,1000000) and meta['calendar_ytd'] is True)
     require(word(meta['sector']))
     sections=[data[k][symbol] for k in ('balance','income','cashFlow')]
     def date(period):
@@ -115,12 +115,23 @@ def financial(data,symbol,observed,metadata):
         equity=b['toplam kaynaklar']-b['toplam yükümlülükler']
     debts=[b[k.replace('ı','i')] for k in ('kısa vadeli borçlanmalar','uzun vadeli borçlanmaların kısa vadeli kısımları','uzun vadeli borçlanmalar')]
     require(all(number(v) and v>=0 for v in debts))
-    return dict(symbol=symbol,source='FORINVEST',available_ms=observed,kind='financial',
+    published=meta.get('published_ms',observed)
+    require(type(published) is int and int(end.timestamp()*1000)<=published<=observed)
+    result=dict(symbol=symbol,source='FORINVEST',available_ms=observed,kind='financial',
+                published_ms=published, source_unit=meta['unit'],
+                inflation_adjusted=meta.get('inflation_adjusted'),sector_type=meta.get('sector_type','other'),
                 sector=meta['sector'],currency='TRY',period_ms=int(end.timestamp()*1000),months=end.month,
                 revenue=i['hasilat'],income=i['dönem kari/zarari'],equity=equity,
                 debt=sum(debts),cash=b['nakit ve nakit benzerleri'],
                 operating_cash=c['işletme faaliyetlerinden nakit akişlari'],
                 capex=abs(c['maddi ve maddi olmayan duran varliklarin alimindan kaynaklanan nakit çikişlari']))
+
+    for key in ('revenue','income','equity','debt','cash','operating_cash','capex'):
+        result[key]*=meta['unit']
+        require(number(result[key]))
+    if 'published_ms' not in meta:
+        result.pop('published_ms')
+    return result
 
 
 def raw_record(record,symbol,meta):
@@ -205,7 +216,7 @@ class Collector:
         require(bool(folder)!=bool(token_path))
         client=Client(json.loads(Path(token_path).read_text())['access_token']) if token_path else None
         count=min(len(symbols),int(os.getenv('FI_BATCH','5')))
-        require(1<=count<=576)
+        require(1<=count<=(576 if client else 10000))
         batch=(symbols+symbols)[self.offset:self.offset+count]
         self.status['universe']=len(symbols)
         def emit(row):

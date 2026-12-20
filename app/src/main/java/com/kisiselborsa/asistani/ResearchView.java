@@ -60,10 +60,23 @@ public final class ResearchView {
                 .append("\n\nAraştırma aktarımı · ").append(r.optBoolean("export_ok")?"Çalışıyor":"Doğrulanmadı")
                 .append("\nFinansal ").append(r.optInt("financial")).append(" · Takas ").append(r.optInt("custody"))
                 .append("\nMetadata bekleyen ").append(r.optInt("metadata_pending")).append(" · Reddedilen ").append(r.optInt("rejected"));
+            if(!r.isNull("financial_missing"))b.append("\nFinansal eksik ").append(r.getInt("financial_missing"))
+                .append(" · Finansal ret ").append(r.getInt("financial_rejected"));
             JSONObject fields=r.optJSONObject("metadata_fields");
             if(fields!=null)b.append("\nEksik veya uyumsuz alanlar\nSektör ").append(fields.optInt("sector"))
                 .append(" · Para birimi ").append(fields.optInt("currency")).append(" · Ölçek ").append(fields.optInt("unit"))
                 .append(" · Dönem ").append(fields.optInt("calendar_ytd"));
+            JSONObject pending=r.optJSONObject("pending_fields");
+            if(pending!=null){
+                ArrayList<String> codes=new ArrayList<>();
+                Iterator<String> keys=pending.keys();
+                while(keys.hasNext())codes.add(keys.next());
+                Collections.sort(codes);
+                for(String code:codes)b.append("\n").append(code).append(" · ").append(pending.getJSONArray(code).join(", ")
+                    .replace("\"","").replace("unit","ölçek").replace("sector","sektör").replace("currency","para birimi")
+                    .replace("calendar_ytd","dönem").replace("format","biçim"));
+            }
+            b.append("\nKural tabanlı motor · bağlı yapay zekâ modeli yok");
             return b.append("\n\nBildirim cihazı · ").append(data.optBoolean("device_registered")?"Kayıt mevcut, teslim doğrulanmadı":"Kayıt doğrulanmadı").toString();
         }
         if(mode==0) {
@@ -80,7 +93,12 @@ public final class ResearchView {
             for(int i=history.length()-1;i>=0;i--) scan(history.getJSONObject(i),b);
         } else if(mode==2){
             if(!symbol.equals(data.getString("symbol"))) throw new JSONException("symbol");
-            boolean verified=data.optBoolean("provider_verified",false);
+            long now=System.currentTimeMillis();
+            boolean verified=data.optBoolean("provider_verified",false) && data.optLong("expires_ms",0)>=now
+                && data.optLong("evidence_ms",Long.MAX_VALUE)<=now;
+            if(verified)b.append(data.getString("source")).append(" · ").append(date(data.getLong("evidence_ms")))
+                .append(" · ").append(amount(data.getDouble("price"))).append(" TL\nGeçerlilik ")
+                .append(date(data.getLong("expires_ms"))).append(" · İptal koşulu ").append(data.getString("cancel_if")).append("\n");
             b.append(symbol).append(" · ").append(verified?data.getString("status"):"BEKLE")
                 .append("\n").append(verified?data.getString("reason"):data.optBoolean("pending_review")?"Pozisyon için işlem teyidi bekleniyor.":"Doğrulanmış veri yetersiz.");
             JSONObject snap=data.optJSONObject("forinvest_snapshot");
@@ -91,7 +109,7 @@ public final class ResearchView {
             JSONObject reentry=data.optJSONObject("reentry");
             if(verified && reentry!=null && reentry.optBoolean("eligible"))
                 b.append("\nYeniden giriş incelemesi · net getiri/risk ").append(amount(reentry.getDouble("reward_risk")));
-            if(data.optBoolean("provider_verified") && data.has("gross_reward_risk")){
+            if(verified && data.has("gross_reward_risk")){
                 b.append("\nOlumlu ölçüt ").append(data.getInt("positive_factors")).append("/5 · Risk ").append(data.getString("risk")).append(" · Brüt getiri/risk ")
                     .append(amount(data.getDouble("gross_reward_risk"))).append("\nSenaryo stop / hedef ")
                     .append(amount(data.getDouble("scenario_stop"))).append(" / ").append(amount(data.getDouble("scenario_target")));

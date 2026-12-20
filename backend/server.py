@@ -10,6 +10,7 @@ from __future__ import annotations
 from collections import deque
 from pathlib import Path
 import push
+import observability
 from availability import Availability
 import feed
 import forinvest
@@ -108,18 +109,19 @@ def record_scan():
                                       "buy_pressure", "sell_pressure", "provider_verified", "candidates")}
     with _lock:
         _history.append(sample)
+    return sample
 
 
 def scan_cycle():
     try:
-        record_scan()
+        result=record_scan()
     except Exception:
         with _lock:
             _scan_health['errors']+=1
             _scan_health['consecutive_errors']+=1
         return False
     with _lock:
-        _scan_health.update(last_success_ms=int(time.time()*1000),consecutive_errors=0)
+        _scan_health.update(universe_size=(result or {}).get("universe_size"),last_success_ms=int(time.time()*1000),consecutive_errors=0)
     return True
 
 
@@ -397,8 +399,14 @@ def load_export():
                 _published[key] = _research.ingest(row, now)
             except ValueError:
                 _collector.status['errors'] += 1
+        accepted={s for s,k in _published if k=='financial'}
+        pending=symbols.intersection(data['pending'])-accepted
+        rejected=((symbols.intersection(data.get('rejected_financial',[]))) |
+                  {s for s,k in fresh.latest if k=='financial' and s not in accepted})-pending-accepted
         _collector.status.update(last_cycle_ms=now, universe=len(symbols),
-            accepted=len(_published), metadata_pending=len(symbols.intersection(data['pending'])),
+            financial_missing=len(symbols-accepted-pending-rejected),financial_rejected=len(rejected),
+            pending_fields={s:_fi_previews[s].get('required',[]) for s in sorted(pending) if s in _fi_previews},
+            accepted=len(_published), metadata_pending=len(pending),
             financial=sum(k[1]=='financial' for k in _published), rejected=data['rejected'],
             custody=sum(k[1]=='custody' for k in _published),
             metadata_fields={key:sum(key in v.get('required',[]) for v in _fi_previews.values())
@@ -418,7 +426,7 @@ def follow_export(stop):
                 _published.clear()
                 _fi_previews.clear()
                 _fi_snapshots.clear()
-                _collector.status.update(accepted=0, financial=0, custody=0, metadata_fields={}, metadata_pending=0, export_ok=False)
+                _collector.status.update(accepted=0, financial=0, custody=0, pending_fields={}, financial_missing=None, financial_rejected=None, metadata_fields={}, metadata_pending=0, export_ok=False)
                 _collector.status['errors'] += 1
 
 
@@ -501,7 +509,7 @@ class Handler(BaseHTTPRequestHandler):
         if self.path == "/health":
             result = {"status": "ok", "service": "bist-assistant-gateway"}
             if os.getenv("BIST_RELEASE"):
-                result.update(release=os.environ["BIST_RELEASE"], universe=self.server.initial_count,
+                result.update(release=os.environ["BIST_RELEASE"], universe=_scan_health.get("universe_size") or self.server.initial_count,
                               scan_ok=not _scan_health["consecutive_errors"])
             self._json(200, result)
             return
@@ -558,6 +566,9 @@ class Handler(BaseHTTPRequestHandler):
                                  "provider_note": "Bağlantı bildirimi veri lisansını veya gecikmesiz yayını kanıtlamaz",
                                  "quotes": len(_quotes), "order_books": len(_books),
                                  "trades_symbols": len(_trades), "counters": dict(_counters)}
+            status.update(api_version=1,resources=observability.sample(),
+                          decision_engine='rules',model_connected=False,
+                          warning_ticks=int(os.getenv('BIST_WARN_TICKS','3')))
             self._json(200,status)
             return
         if self.path == "/v1/scan/history":
@@ -639,6 +650,8 @@ def main() -> None:
         raise SystemExit("CLIENT_API_TOKEN and INGEST_API_TOKEN must be set; refusing insecure startup")
     if CLIENT_TOKEN == INGEST_TOKEN:
         raise SystemExit("Client and ingest credentials must differ")
+    if not 1<=int(os.getenv('BIST_WARN_TICKS','3'))<=20:
+        raise SystemExit('BIST_WARN_TICKS 1–20 olmalı')
     interval = int(os.getenv("SCAN_INTERVAL_SECONDS", "0"))
     if not 1<=MAX_AGE_MS<=60000 or interval < 0 or (interval and not (os.getenv("BIST_UNIVERSE_FILE") or os.getenv("BIST_SYMBOLS", "").strip())):
         raise SystemExit("Check SCAN_INTERVAL_SECONDS and BIST_SYMBOLS")
@@ -650,8 +663,8 @@ def main() -> None:
         load_export()
     if os.getenv("BIST_RELEASE"):
         initial_count = len(feed.universe(int(time.time()*1000))[0])
-        if initial_count != 576 or not scan_cycle():
-            raise SystemExit("İlk 576 hisse taraması başarısız")
+        if not 0<initial_count<=10000 or not scan_cycle():
+            raise SystemExit("İlk hisse taraması başarısız")
     httpd = Gateway((HOST, PORT), Handler)
     if os.getenv("BIST_RELEASE"):
         httpd.initial_count = initial_count

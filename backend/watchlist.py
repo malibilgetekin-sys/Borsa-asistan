@@ -12,7 +12,7 @@ def review(store,symbols,now):
     for code in symbols:
         f=store.latest.get((code,'financial'))
         c=store.latest.get((code,'custody'))
-        if not (f and 0<=now-f['available_ms']<=180*DAY):
+        if not (f and 0<=now-f['available_ms']<=180*DAY and now-f['period_ms']<=180*DAY):
             f=None
         if not (c and 0<=now-c['as_of']<=7*DAY and c['available_ms']<=now):
             c=None
@@ -26,6 +26,8 @@ def review(store,symbols,now):
         if not shared:
             continue
         counts['combined']+=1
+        if f.get('sector_type') in ('bank','insurance','holding'):
+            continue
         if min(f['free_cash'],f['margin'],f['equity'])<=0:
             continue
         rows.append(dict(symbol=code,margin=f['margin'],cash_margin=f['cash_margin'],

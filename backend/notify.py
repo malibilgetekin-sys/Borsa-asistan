@@ -36,11 +36,14 @@ def deliver(db, now, send):
         JOIN positions p ON p.id=e.id AND p.state=e.state
         WHERE e.ts BETWEEN ? AND ? AND (e.state!='NEAR_STOP' OR p.ts>=?) AND e.seq NOT IN (SELECT seq FROM notified)
         AND e.seq=(SELECT MAX(seq) FROM position_events WHERE id=e.id)
-        ORDER BY e.seq LIMIT 1
+        ORDER BY CASE e.state WHEN 'STOP' THEN 0 WHEN 'TARGET' THEN 1 ELSE 2 END,e.seq LIMIT 1
     """, (now-60000, now, now-3000)).fetchone()
     if not row or row[1] not in MESSAGES:
         return False
-    send(MESSAGES[row[1]])
+    text=MESSAGES[row[1]]
+    if row[1]=='NEAR_STOP' and os.getenv('BIST_WARN_TICKS','3')!='3':
+        text='Stop uyarı mesafesine girildi. Güncel fiyatı kontrol edin.'
+    send(text)
     with db:
         db.execute('INSERT INTO notified VALUES(?)', (row[0],))
     return True

@@ -25,10 +25,15 @@ def universe(now):
                 and 0<len(symbols)==doc['count'] and len(set(symbols))==len(symbols)):
             raise ValueError('expired or incomplete universe')
         mode='dated_export'
+        # Opt-in contract for an authorized full instrument export, never a quote list.
+        if os.getenv('BIST_DYNAMIC_CATALOG')=='1':
+            if doc.get('complete') is not True or not 1<=len(symbols)<=10000:
+                raise ValueError('not a complete catalog')
+            mode='full_catalog'
     if not all(isinstance(s,str) and re.fullmatch('[A-Z0-9.]{2,20}',s) for s in symbols):
         raise ValueError('invalid symbol')
     expected=int(os.getenv('BIST_EXPECTED_COUNT','0'))
-    if expected and (len(set(symbols))!=expected or len(symbols)!=expected):
+    if mode!="full_catalog" and expected and (len(set(symbols))!=expected or len(symbols)!=expected):
         raise ValueError('universe size mismatch')
     return sorted(set(symbols)),mode
 

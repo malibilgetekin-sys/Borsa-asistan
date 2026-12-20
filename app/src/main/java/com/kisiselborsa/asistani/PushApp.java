@@ -37,6 +37,6 @@ public class PushApp extends Application {
         String body=new JSONObject().put("project",c.getString("project")).put("token",token).toString();
         if(!new JSONObject(ScanClient.pair(host,secret,"register",body)).getBoolean("registered"))
             throw new IllegalStateException();
-        prefs.edit().putString("options",c.toString()).putString("registered",token).apply();
+        prefs.edit().putString("options",c.toString()).putString("registered",token).remove("renew").apply();
     }
 }

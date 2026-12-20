@@ -1,5 +1,6 @@
 """Persistent position evaluation; no order execution or push delivery."""
 import sqlite3
+import os
 from decimal import Decimal
 from position_monitor import monitor
 
@@ -25,7 +26,7 @@ class PositionState:
         row=self.db.execute('SELECT symbol,stop,high,target,ts,state FROM positions WHERE id=?',(ident,)).fetchone()
         if not row or row[0]!=symbol: raise ValueError('position mismatch')
         if ts<=row[4] or row[5] in ('STOP','TARGET'): return None
-        result=monitor(price,row[1],row[2],atr,multiplier,row[3],levels,fresh=fresh,continuous=continuous)
+        result=monitor(price,row[1],row[2],atr,multiplier,row[3],levels,fresh=fresh,continuous=continuous,warning_ticks=int(os.getenv("BIST_WARN_TICKS","3")))
         if result['state']=='DATA_UNAVAILABLE': return None
         self.db.execute('UPDATE positions SET stop=?,high=?,ts=?,state=? WHERE id=?',(str(result['stop']),str(result['high_water']),ts,result['state'],ident))
         if result['state'] != 'NONE' and result['state'] != row[5]:
