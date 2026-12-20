@@ -17,6 +17,33 @@ public final class ResearchView {
         return String.format(new Locale("tr","TR"),"%,.2f",value);
     }
 
+    public static String outside(JSONObject data, Set<String> holdings) throws JSONException {
+        JSONObject coverage=data.getJSONObject("coverage");
+        StringBuilder b=new StringBuilder("Portföy dışı · inceleme listesi, işlem sinyali değildir\n");
+        b.append(date(data.getLong("observed_ms"))).append(" · Evren ").append(data.getInt("universe_size"))
+            .append("\nFinansal ").append(coverage.getInt("financial")).append(" · Takas ").append(coverage.getInt("custody"))
+            .append(" · KAP ").append(coverage.getInt("kap")).append(" · Birleşik ").append(coverage.getInt("combined"));
+        for(String key:new String[]{"up","down","research"}){
+            JSONArray rows=key.equals("research")?data.getJSONArray(key):data.getJSONObject("live").getJSONArray(key);
+            b.append(key.equals("research")?"\n\nNakit marjı sırasıyla araştırma":key.equals("up")?"\n\nYükseliş adayları":"\n\nDüşüş adayları");
+            int shown=0;
+            for(int i=0;i<rows.length() && shown<5;i++){
+                JSONObject row=rows.getJSONObject(i);
+                String code=row.getString("symbol");
+                if(holdings.contains(code)) continue;
+                shown++;
+                b.append("\n").append(code);
+                if(key.equals("research")){
+                    b.append(" · nakit marjı %").append(amount(row.getDouble("cash_margin")))
+                     .append(" · takası artan kurum ").append(row.getInt("increased")).append("/").append(row.getInt("matched"));
+                    if(!row.isNull("kap_ms")) b.append(" · KAP var");
+                }
+            }
+            if(shown==0) b.append(" · yeterli aday yok");
+        }
+        return b.toString();
+    }
+
     public static String render(int mode,String symbol,JSONObject data) throws JSONException {
         StringBuilder b=new StringBuilder("Deneysel kayıt · İstanbul saati · canlı veri doğrulanmadı\n");
         if(mode==0) {
@@ -74,6 +101,17 @@ public final class ResearchView {
                     b.append("\n").append(pair.getString(0)).append("  ").append(amount(pair.getDouble(1))).append(" lot");
                 }
             }
+            JSONObject custody=data.optJSONObject("custody");
+            if(custody!=null){
+                b.append("\n\nTarihsel takas · ").append(custody.getString("source"))
+                    .append("\n").append(date(custody.getLong("start_ms"))).append(" → ").append(date(custody.getLong("end_ms")))
+                    .append("\nOrtak kurum sayısı ").append(custody.getInt("matched")).append(" · saklama miktarı değişimi");
+                JSONArray changes=custody.getJSONArray("changes");
+                for(int j=0;j<changes.length();j++){
+                    JSONArray row=changes.getJSONArray(j);
+                    b.append("\n").append(row.getString(0)).append("  ").append(amount(row.getDouble(1)));
+                }
+            }
             JSONArray events=data.getJSONArray("events");
             for(int i=0;i<events.length();i++){
                 JSONObject e=events.getJSONObject(i);
@@ -102,6 +140,21 @@ public final class ResearchView {
                 b.append("\n").append(date(e.getLong("ts"))).append(" · ").append(e.getString("state"));
             }
         } else {
+            JSONObject quote=data.optJSONObject("quote");
+            if(quote!=null && symbol.equals(quote.getString("symbol"))){
+                b.append("Hacim ").append(amount(quote.getDouble("volume"))).append(" · ").append(quote.getString("source"))
+                    .append(" · ").append(date(quote.getLong("exchange_ts_ms"))).append("\n");
+            }
+            JSONObject dist=data.optJSONObject("akde");
+            if(dist!=null && symbol.equals(dist.getString("symbol"))){
+                b.append("AKDE · net lot · ").append(date(dist.getLong("exchange_ts_ms")));
+                JSONArray net=dist.getJSONArray("net");
+                for(int j=0;j<Math.min(10,net.length());j++){
+                    JSONArray row=net.getJSONArray(j);
+                    b.append("\n").append(row.getString(0)).append("  ").append(amount(row.getDouble(1)));
+                }
+                b.append("\n");
+            } else b.append("Eşzamanlı AKDE yok.\n");
             JSONObject book=data.optJSONObject("order_book");
             if(book==null) return b.append("Güncel derinlik yok.").toString();
             if(!symbol.equals(book.getString("symbol"))) throw new JSONException("symbol");

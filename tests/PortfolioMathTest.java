@@ -7,6 +7,11 @@ public class PortfolioMathTest {
             try { breakEven(10,0,bad); throw new AssertionError(); }
             catch(IllegalArgumentException expected) {}
         }
+        assert needed(100,10,7,9)==50;
+        assert needed(101,10,7,9)==51;
+        assert needed(100,10.1,9.9,10)==100;
+        assert scenario(100,10,7,9,71,.001,.001).contains("toplam lot 110");
+        try { needed(100,10,9,9); throw new AssertionError(); } catch(IllegalArgumentException expected){}
         System.out.println("PASS portfolio");
     }
 }

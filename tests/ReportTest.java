@@ -14,8 +14,12 @@ public class ReportTest {
         for(int i=0;i<4;i++){
             String result=ResearchView.render(i,"ABC",new JSONObject(reader.readLine()));
             assert result.contains(checks[i]):result;
-            if(i==2) assert result.contains("BEKLE") && result.contains("KAP") && result.contains("SMA20"):result;
+            if(i==3) assert result.contains("AKDE · net lot") && result.contains("Hacim");
+            if(i==2) assert result.contains("Tarihsel takas") && result.contains("BEKLE") && result.contains("KAP") && result.contains("SMA20"):result;
         }
+        JSONObject outside=new JSONObject(reader.readLine());
+        assert ResearchView.outside(outside,java.util.Collections.emptySet()).contains("ABC");
+        assert !ResearchView.outside(outside,java.util.Collections.singleton("ABC")).contains("ABC");
         System.out.println("PASS HTTP -> JVM reports");
     }
 }

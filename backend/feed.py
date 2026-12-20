@@ -27,6 +27,9 @@ def universe(now):
         mode='dated_export'
     if not all(isinstance(s,str) and re.fullmatch('[A-Z0-9.]{2,20}',s) for s in symbols):
         raise ValueError('invalid symbol')
+    expected=int(os.getenv('BIST_EXPECTED_COUNT','0'))
+    if expected and (len(set(symbols))!=expected or len(symbols)!=expected):
+        raise ValueError('universe size mismatch')
     return sorted(set(symbols)),mode
 
 

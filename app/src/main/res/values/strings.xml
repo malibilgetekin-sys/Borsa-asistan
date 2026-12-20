@@ -1,4 +1,5 @@
 <resources>
+    <string name="average_error">Pozitif bir bütçe girin. Hedef ortalama ek alış fiyatından yüksek, mevcut maliyetten düşük olmalı.</string>
     <string name="pair">Bu telefonu eşleştir</string>
     <string name="paired">Cihaz kaydedildi. Bildirim teslimi henüz sınanmadı.</string>
     <string name="pair_error">Eşleştirilemedi. Anahtarı, sunucu ayarlarını ve Google Play hizmetlerini kontrol edin.</string>

@@ -120,3 +120,24 @@ class ScanContract(unittest.TestCase):
         status,data=self.request('GET','/v1/market/ABC','client-test')
         self.assertEqual(status,200)
         self.assertEqual(data['order_book']['bids'][24]['price'],75)
+
+    def test_join_akde_volume_depth(self):
+        q=GatewayHTTPTests.quote(self)
+        base={k:q[k] for k in ('symbol','source','status','exchange_ts_ms')}
+        post=lambda kind,data:self.request('POST','/internal/v1/'+kind,'ingest-test',data)[0]
+        read=lambda:self.request('GET','/v1/market/THYAO','client-test')[1]
+        self.assertEqual(post('quote',q),202)
+        dist=dict(base,entries=[['TEST1',50,15],['TEST2',10,45]])
+        self.assertEqual(post('akde',dict(dist,entries=dist['entries']*2)),422)
+        self.assertEqual(post('akde',dict(dist,status='DELAYED')),422)
+        self.assertEqual(post('akde',dist),202)
+        self.assertIsNone(read()['akde'])
+        self.assertEqual(post('order-book',dict(base,
+            bids=[dict(price=99.9-i*.1,quantity=20) for i in range(25)],
+            asks=[dict(price=100.1+i*.1,quantity=15) for i in range(25)])),202)
+        result=read()
+        self.assertEqual(result['akde']['net'][0],['TEST1',35])
+        self.assertEqual(result['quote']['volume'],1000)
+        self.assertFalse(result['provider_verified'])
+        with patch('server.time.time',return_value=time.time()+5):
+            self.assertIsNone(read()['akde'])

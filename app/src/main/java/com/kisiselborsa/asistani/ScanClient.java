@@ -20,7 +20,7 @@ public final class ScanClient {
     }
 
     public static URL route(String origin,String path) throws Exception {
-        if(!path.matches("scan/(history|experimental)|research/[A-Z0-9.]{2,20}|market/[A-Z0-9.]{2,20}"))
+        if(!path.matches("opportunities|scan/(history|experimental)|research/[A-Z0-9.]{2,20}|market/[A-Z0-9.]{2,20}"))
             throw new IllegalArgumentException();
         return new URL(endpoint(origin),"/v1/"+path);
     }

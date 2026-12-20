@@ -32,7 +32,7 @@ class SnapshotStore:
 
     def clear_market(self):
         with self.lock,self.db:
-            self.db.execute("DELETE FROM snapshots WHERE kind IN ('quote','book')")
+            self.db.execute("DELETE FROM snapshots WHERE kind IN ('quote','book','akde')")
 
     def close(self):
         with self.lock:

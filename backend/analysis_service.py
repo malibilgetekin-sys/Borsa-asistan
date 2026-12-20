@@ -95,7 +95,7 @@ class AnalysisService:
         finally:
             state.close()
 
-    def shortlist(self, universe, quotes, books, trades, now, age):
+    def shortlist(self, universe, quotes, books, trades, now, age,limit=5):
         result={'up':[], 'down':[]}
         if self.verify is None:
             return result
@@ -119,7 +119,7 @@ class AnalysisService:
                                      positive_factors=count))
         for side, sign in (('up',-1),('down',1)):
             result[side]=sorted(result[side],key=lambda x:(sign*x['positive_factors'],
-                                sign*x['pressure_score'],x['symbol']))[:5]
+                                sign*x['pressure_score'],x['symbol']))[:limit]
         return result
 
     def report(self, symbol, quotes, books, trades, now, age):

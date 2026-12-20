@@ -35,6 +35,9 @@ jobs:
       - name: Python ve Java testleri
         run: bash check.sh
 
+      - name: İzole kurulum ve geri yükleme
+        run: python3 -B deploy/install_test.py
+
       - name: APK oluştur
         run: |
           gradle assembleDebug lintDebug

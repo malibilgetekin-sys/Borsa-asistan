@@ -10,6 +10,8 @@ from __future__ import annotations
 from collections import deque
 import push
 import feed
+import forinvest
+import watchlist
 import hmac
 import json
 import os
@@ -40,6 +42,7 @@ _quotes: dict[str, dict[str, Any]] = {}
 _books: dict[str, dict[str, Any]] = {}
 _trades: dict[str, list[dict[str, Any]]] = {}
 _research = Research()
+_collector = forinvest.Collector()
 _analysis = AnalysisService(_research, os.getenv('POSITION_DB'))
 _position_pipeline = _analysis
 _counters = {"quotes_received": 0, "books_received": 0, "trades_received": 0, "rejected": 0}
@@ -282,6 +285,27 @@ def accept_record(record):
     with _lock:
         if path == "/internal/v1/quote":
             value = accept_quote(payload)
+        elif path == "/internal/v1/akde":
+            if not isinstance(payload,dict) or payload.get("status")!="LIVE":
+                raise ValidationError("instant report required")
+            stamp,received=_timestamps(payload)
+            symbol=_symbol(payload.get("symbol"))
+            source=_source(payload)
+            entries=payload.get("entries")
+            if not isinstance(entries,list) or not 1<=len(entries)<=500 or source=="UNVERIFIED":
+                raise ValidationError("missing broker data")
+            result={}
+            for row in entries:
+                if not isinstance(row,list) or len(row)!=3 or not isinstance(row[0],str) or not re.fullmatch(r"[A-Z0-9._-]{1,32}",row[0]) or row[0] in result:
+                    raise ValidationError("invalid broker")
+                buy=_number(row[1],"buy lots",nonnegative=True)
+                sell=_number(row[2],"sell lots",nonnegative=True)
+                result[row[0]]=buy-sell
+            value=dict(symbol=symbol,source=source,exchange_ts_ms=stamp,received_ts_ms=received,
+                       net=sorted(result.items(),key=lambda x:-abs(x[1])))
+            value['net']=[list(pair) for pair in value['net']]
+            if not _store.put("akde",value):
+                raise ValidationError("conflicting distribution")
         elif path == "/internal/v1/research":
             try:
                 payload["symbol"] = _symbol(payload["symbol"])
@@ -403,9 +427,22 @@ class Handler(BaseHTTPRequestHandler):
                                           int(time.time()*1000), MAX_AGE_MS)
             self._json(200, result)
             return
+        if self.path == "/v1/opportunities":
+            now=int(time.time()*1000)
+            try:
+                symbols,_=feed.universe(now)
+                with _lock:
+                    result=watchlist.review(_research,symbols,now)
+                    result['live']=_analysis.shortlist(symbols,_quotes,_books,_trades,now,MAX_AGE_MS,limit=None)
+                if int(time.time()*1000)-now>MAX_AGE_MS:
+                    raise ValueError("expired")
+                self._json(200,result)
+            except (ValueError,TypeError,OSError):
+                self._json(503,{"error":"research_unavailable"})
+            return
         if self.path == "/v1/status":
             with _lock:
-                status={"provider_connected": False, "scanner":dict(_scan_health),
+                status={"provider_connected": False,"research":dict(_collector.status), "scanner":dict(_scan_health),
                                  "provider_note": "Matriks credentials and protobuf schemas are not configured",
                                  "quotes": len(_quotes), "order_books": len(_books),
                                  "trades_symbols": len(_trades), "counters": dict(_counters)}
@@ -434,6 +471,12 @@ class Handler(BaseHTTPRequestHandler):
                 result = {"quote": _store.get("quote", symbol, now, MAX_AGE_MS),
                           "order_book": _store.get("book", symbol, now, MAX_AGE_MS),
                           "recent_trades": [t for t in _trades.get(symbol, []) if 0 <= now-t["exchange_ts_ms"] <= MAX_AGE_MS][-100:]}
+                quote=result['quote']
+                dist=_store.get("akde",symbol,now,MAX_AGE_MS)
+                book=result['order_book']
+                aligned=bool(quote and book and dist and quote['source']==book['source']==dist['source']
+                    and max(x['exchange_ts_ms'] for x in (quote,book,dist))-min(x['exchange_ts_ms'] for x in (quote,book,dist))<=min(MAX_AGE_MS,1000))
+                result.update(observed_ms=now,provider_verified=False,akde=dist if aligned else None)
             self._json(200, result)
             return
         self._json(404, {"error": "not_found"})
@@ -490,6 +533,8 @@ def main() -> None:
     httpd = Gateway((HOST, PORT), Handler)
     print(f"BIST Assistant gateway listening on {HOST}:{PORT}")
     stop=threading.Event()
+    if os.getenv('FI_TOKEN_FILE') or os.getenv('FI_CACHE'):
+        threading.Thread(target=_collector.run,args=(stop,feed.universe,accept_record),daemon=True).start()
     if interval:
         threading.Thread(target=periodic_scan, args=(interval,stop), daemon=True).start()
     try:

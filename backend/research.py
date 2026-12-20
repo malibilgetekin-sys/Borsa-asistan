@@ -4,7 +4,7 @@ from math import isfinite
 from statistics import median
 
 DAY = 86400000
-KINDS = {'financial', 'candles', 'context', 'KAP', 'EKAP', 'NEWS', 'ECONOMY',
+KINDS = {'custody','financial', 'candles', 'context', 'KAP', 'EKAP', 'NEWS', 'ECONOMY',
          'AKD', 'AKDE', 'MKK'}
 
 
@@ -70,7 +70,7 @@ def technical(rows, stamp):
 class Research:
     def __init__(self):
         self.latest = {}
-        self.news = deque(maxlen=500)
+        self.news = deque(maxlen=5000)
 
     def ingest(self, row, now):
         require(isinstance(row,dict))
@@ -99,6 +99,22 @@ class Research:
             item.update(sector=row['sector'], period_ms=period, equity=row['equity'],
                         margin=100*row['income']/row['revenue'], net_debt=row['debt']-row['cash'],
                         free_cash=row['operating_cash']-row['capex'])
+        elif kind == 'custody':
+            rows=row['days']
+            require(isinstance(rows,list) and 1<=len(rows)<=260)
+            prev=self.latest.get(key)
+            history=dict(prev['days']) if prev and prev['source']==source else {}
+            seen=set()
+            for day,entries in rows:
+                require(type(day) is int and 0<day<=ts and day not in seen)
+                seen.add(day)
+                require(isinstance(entries,list) and 1<=len(entries)<=500)
+                require(all(word(k) and number(v) and v>=0 for k,v in entries))
+                require(len(dict(entries))==len(entries))
+                history[day]=dict(entries)
+            if prev:
+                require(max(seen)>=prev['as_of'])
+            item.update(days=sorted(history.items())[-260:],as_of=max(history))
         elif kind == 'candles':
             item.update(technical(row['bars'],ts))
         elif kind == 'context':
@@ -171,6 +187,16 @@ class Research:
                     out[kind]['median_margin']=median(v['margin'] for v in peers)
                     out[kind]['median_cash_margin']=median(v['cash_margin'] for v in peers)
                     out[kind]['margin_gap']=row['margin']-out[kind]['median_margin']
+        custody=self.latest.get((symbol,'custody'))
+        if custody and 0<=now-custody['available_ms']<=7*DAY and 0<=now-custody['as_of']<=7*DAY:
+            days=custody['days']
+            first,last=days[0][1],days[-1][1]
+            common=sorted(first.keys() & last.keys()) if len(days)>1 else []
+            changes=[[k,last[k]-first[k]] for k in common]
+            out['custody']=dict(source=custody['source'],start_ms=days[0][0],end_ms=days[-1][0],
+                observations=len(days),matched=len(common),
+                changes=sorted(changes,key=lambda x:-abs(x[1]))[:10],
+                latest=sorted(last.items(),key=lambda x:-x[1])[:10])
         events=(e for e in self.news if (e['symbol']==symbol or e['kind']=='ECONOMY')
                 and 0<=now-e['available_ms']<=30*DAY)
         out['events']=[dict(x) for x in sorted(events,key=lambda e:-e['available_ms'])[:10]]
@@ -179,4 +205,11 @@ class Research:
             if (f and f['months']==12 and e.get('stage')=='signed'
                     and f['available_ms']<=e['available_ms']):
                 e['contract_to_revenue_pct']=100*e['amount_try']/f['revenue']
+        out['research_flags']=[]
+        if f and f['cash_divergence']:
+            out['research_flags'].append('Kâr ve nakit akışı ayrışıyor')
+        if any(e['kind']=='KAP' for e in out['events']):
+            out['research_flags'].append('KAP açıklamalarını inceleyin')
+        if out.get('custody',{}).get('matched'):
+            out['research_flags'].append('Takas değişimleri yalnız ortak kurumlar için hesaplandı')
         return out

@@ -107,7 +107,7 @@ public class MainActivity extends Activity {
             page=0; filter=search.getText().toString().trim().toUpperCase(Locale.ROOT); refresh();
         }));
         list=new LinearLayout(this); list.setOrientation(LinearLayout.VERTICAL); root.addView(list);
-        root.addView(text("Veri notu: Ücretsiz kaynak üzerinden yaklaşık/gecikmeli fiyat denenir. Veri her zaman bulunmayabilir veya gecikebilir; emir kararı için aracı kurum ekranını kontrol et. Bu uygulama henüz tüm BIST hisselerini taramaz.",13,false));
+        root.addView(text("Veri notu: Ücretsiz kaynak üzerinden yaklaşık/gecikmeli fiyat denenir. Veri her zaman bulunmayabilir veya gecikebilir; emir kararı için aracı kurum ekranını kontrol et. Tarama kapsamı sunucudaki sembol listesine bağlıdır.",13,false));
         setContentView(scroll);
     }
     private EditText field(String hint, int inputType){
@@ -392,6 +392,7 @@ public class MainActivity extends Activity {
                     card.addView(text("Son günlük veri tarihi: "+o.optString("asOf","") ,12,false));
                 }
                 Button del=new Button(this);del.setText(R.string.delete_item);
+                card.addView(button("Maliyet düşürme senaryosu",()->averageDialog(o)));
                 del.setEnabled(!updatingQuotes);
                 del.setOnClickListener(vw->{if(updatingQuotes)return;
                     new AlertDialog.Builder(this).setMessage(o.optString("code")+" portföyden silinsin mi?")
@@ -453,6 +454,29 @@ public class MainActivity extends Activity {
         if(code==42 && results.length>0 && results[0]==android.content.pm.PackageManager.PERMISSION_GRANTED) pairDialog();
     }
 
+    private void averageDialog(JSONObject holding){
+        LinearLayout form=new LinearLayout(this);
+        form.setOrientation(LinearLayout.VERTICAL);
+        form.addView(text("Manuel senaryo · Portföy değişmez. Daha düşük ortalama, daha fazla sermayeyi riske atar.",14,false));
+        EditText[] inputs=new EditText[3];
+        String[] hints={"Ek alış fiyatı","Hedef ortalama (komisyonsuz)","Azami ek bütçe (TL)"};
+        for(int i=0;i<3;i++){
+            inputs[i]=field(hints[i],InputType.TYPE_CLASS_NUMBER|InputType.TYPE_NUMBER_FLAG_DECIMAL);
+            form.addView(inputs[i]);
+        }
+        TextView result=text("",15,true);
+        form.addView(button("Gereken lotu hesapla",()->{
+            try {
+                SharedPreferences prefs=getSharedPreferences(PREF,0);
+                result.setText(PortfolioMath.scenario(holding.optDouble("lot"),holding.optDouble("cost"),
+                    number(inputs[0].getText().toString()),number(inputs[1].getText().toString()),
+                    number(inputs[2].getText().toString()),prefs.getFloat("buyFeeRate",0),prefs.getFloat("sellFeeRate",0)));
+            }catch(IllegalArgumentException|ArithmeticException invalid){result.setText(R.string.average_error);}
+        }));
+        form.addView(result);
+        showForm(holding.optString("code")+" · Maliyet",form);
+    }
+
     private void scanDialog(){
         LinearLayout form=new LinearLayout(this);
         form.setOrientation(LinearLayout.VERTICAL);
@@ -464,7 +488,7 @@ public class MainActivity extends Activity {
         TextView view=text("Yalnızca kendi HTTPS sunucunuzu kullanın. Anahtar kaydedilmez.",14,false);
         Spinner mode=new Spinner(this);
         mode.setAdapter(new ArrayAdapter<String>(this,android.R.layout.simple_spinner_dropdown_item,
-                new String[]{"Baskı ve dönüşler","Tarama geçmişi","Hisse araştırması","Derinlik ve işlemler"}));
+                new String[]{"Baskı ve dönüşler","Tarama geçmişi","Hisse araştırması","Derinlik ve işlemler","Portföy dışı inceleme"}));
         form.addView(mode);
         EditText ticker=field("Hisse kodu (araştırma veya derinlik)",InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS);
         form.addView(ticker);
@@ -474,18 +498,20 @@ public class MainActivity extends Activity {
             String origin=host.getText().toString().trim(), token=secret.getText().toString();
             int selected=mode.getSelectedItemPosition();
             String symbol=ticker.getText().toString().trim().toUpperCase(Locale.ROOT);
-            if(selected>=2 && !symbol.matches("[A-Z0-9.]{2,20}")){
+            if((selected==2||selected==3) && !symbol.matches("[A-Z0-9.]{2,20}")){
                 ticker.setError("Hisse kodu gerekli");
                 return;
             }
-            String path=new String[]{"scan/experimental","scan/history","research/"+symbol,"market/"+symbol}[selected];
+            String path=new String[]{"scan/experimental","scan/history","research/"+symbol,"market/"+symbol,"opportunities"}[selected];
+            Set<String> holdings=new HashSet<>();
+            for(int i=0;i<items.length();i++) holdings.add(items.optJSONObject(i).optString("code").replaceFirst("[.]IS$",""));
             secret.setText("");
             fetch.setEnabled(false);
             view.setText(R.string.waiting);
             network.execute(()->{
                 try {
                     JSONObject data=new JSONObject(ScanClient.load(origin,token,path));
-                    String body=ResearchView.render(selected,symbol,data);
+                    String body=selected==4?ResearchView.outside(data,holdings):ResearchView.render(selected,symbol,data);
                     main.post(()->view.setText(body));
                 } catch(Exception e){
                     main.post(()->view.setText(R.string.scan_error));

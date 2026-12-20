@@ -1,0 +1,242 @@
+"""Read-only ForInvest research adapter. No order tools or credential discovery."""
+import calendar
+import json
+import os
+import re
+import time
+from datetime import datetime
+from http.client import HTTPSConnection
+from pathlib import Path
+from zoneinfo import ZoneInfo
+from research import require, number, word
+
+IST = ZoneInfo('Europe/Istanbul')
+CODE = re.compile(r'[A-Z0-9.]{2,20}')
+
+
+def stamp(text):
+    dt=datetime.fromisoformat(text.replace('Z','+00:00'))
+    require(dt.tzinfo is not None)
+    return int(dt.timestamp()*1000)
+
+
+def kap(items,now):
+    require(isinstance(items,list))
+    unique={}
+    for item in items:
+        ref=item['ref']
+        if not ref.startswith('KAP|'):
+            continue
+        ts=stamp(item['publishDate'])
+        title=' '.join(item['header'].split())
+        if not 0<ts<=now or not word(title,250) or not word(ref):
+            continue
+        if not isinstance(item.get('relatedStock'),list): continue
+        for code in item['relatedStock']:
+            if CODE.fullmatch(code):
+                row=dict(kind='KAP',symbol=code,source='FORINVEST',event_id=ref,title=title,available_ms=ts)
+                require(unique.setdefault((code,ref),row)==row)
+    return sorted(unique.values(),key=lambda x:x['available_ms'])
+
+
+def custody(data,symbol,observed):
+    fields=data['_fields']
+    require(isinstance(fields,list) and len(fields)==len(set(fields)))
+    amount=fields.index('amount')
+    days=[]
+    for date,info in data[symbol].items():
+        t=stamp(date)
+        require(0<t<=observed and info['brokers'])
+        rows=[]
+        for broker,values in info['brokers'].items():
+            require(word(broker) and isinstance(values,list) and len(values)==len(fields))
+            value=values[amount]
+            require(number(value) and value>=0)
+            rows.append([broker,value])
+        days.append([t,sorted(rows)])
+    return dict(kind='custody',symbol=symbol,source='FORINVEST',available_ms=observed,days=sorted(days))
+
+
+def lines(rows):
+    result={}
+    for line in rows:
+        label,sep,raw=line.partition('=')
+        if not sep:
+            continue
+        key=' '.join(label.split()).replace('İ','i').casefold().replace('ı','i')
+        numeric=raw.strip().split(' (',1)[0]
+        if re.fullmatch(r'-?[0-9]+(?:\.[0-9]+)?',numeric):
+            value=float(numeric)
+            if key in result and result[key]!=value:
+                result[key]=None
+            else:
+                result[key]=value
+    return result
+
+
+def financial(data,symbol,observed,metadata):
+    """Require confirmed reporting units, sector and cumulative calendar-year scope."""
+    meta=metadata[symbol]
+    require(meta['currency']=='TRY' and type(meta['unit']) is int and meta['unit']==1 and meta['calendar_ytd'] is True)
+    require(word(meta['sector']))
+    sections=[data[k][symbol] for k in ('balance','income','cashFlow')]
+    def date(period):
+        y,m=map(int,period.split('-'))
+        require(m in (3,6,9,12))
+        return datetime(y,m,calendar.monthrange(y,m)[1],tzinfo=IST)
+    periods=[max(x['periods'],key=date) for x in sections]
+    require(len(set(periods))==1)
+    end=date(periods[0])
+    b,i,c=[lines(x['statements'][periods[0]]) for x in sections]
+    equity=b.get('toplam özkaynaklar')
+    if equity is None:
+        equity=b['toplam kaynaklar']-b['toplam yükümlülükler']
+    debts=[b[k.replace('ı','i')] for k in ('kısa vadeli borçlanmalar','uzun vadeli borçlanmaların kısa vadeli kısımları','uzun vadeli borçlanmalar')]
+    require(all(number(v) and v>=0 for v in debts))
+    return dict(symbol=symbol,source='FORINVEST',available_ms=observed,kind='financial',
+                sector=meta['sector'],currency='TRY',period_ms=int(end.timestamp()*1000),months=end.month,
+                revenue=i['hasilat'],income=i['dönem kari/zarari'],equity=equity,
+                debt=sum(debts),cash=b['nakit ve nakit benzerleri'],
+                operating_cash=c['işletme faaliyetlerinden nakit akişlari'],
+                capex=abs(c['maddi ve maddi olmayan duran varliklarin alimindan kaynaklanan nakit çikişlari']))
+
+
+def raw_record(record,symbol,meta):
+    require(record['source']=='FORINVEST' and CODE.fullmatch(symbol))
+    data=record['data']
+    if record['kind']=='takas':
+        return custody(data,symbol,record['observed_ms'])
+    require(record['kind']=='financial')
+    return financial(data,symbol,record['observed_ms'],meta)
+
+
+class Client:
+    def __init__(self,token):
+        self.token=token
+        self.session=None
+        self.seq=0
+        self.request('initialize',dict(protocolVersion='2025-03-26',capabilities={},
+                                      clientInfo=dict(name='bist-research',version='2.0')))
+        self.request('notifications/initialized',None)
+
+    def request(self,method,params):
+        self.seq+=1
+        payload=dict(jsonrpc='2.0',method=method)
+        if params is not None:
+            payload.update(id=self.seq,params=params)
+        headers={'Authorization':'Bearer '+self.token,'Content-Type':'application/json',
+                 'Accept':'application/json, text/event-stream','MCP-Protocol-Version':'2025-03-26'}
+        if self.session:
+            headers['Mcp-Session-Id']=self.session
+        conn=HTTPSConnection('mcp.forinvest.com',timeout=30)
+        try:
+            conn.request('POST','/mcp',json.dumps(payload),headers)
+            r=conn.getresponse()
+            require(200<=r.status<300)
+            self.session=r.getheader('Mcp-Session-Id') or self.session
+            if params is None:
+                return
+            limit=8*1024*1024
+            if 'text/event-stream' in (r.getheader('Content-Type') or ''):
+                while limit>0:
+                    line=r.readline(limit+1)
+                    require(line and len(line)<=limit)
+                    limit-=len(line)
+                    if line.startswith(b'data:'):
+                        obj=json.loads(line[5:])
+                        if obj.get('id')==self.seq:
+                            break
+                else:
+                    raise ValueError('response limit')
+            else:
+                raw=r.read(limit+1)
+                require(len(raw)<=limit)
+                obj=json.loads(raw)
+            require(obj.get('id')==self.seq and 'error' not in obj and not obj['result'].get('isError'))
+            return obj['result']
+        finally:
+            conn.close()
+
+    def read(self,name,**arguments):
+        require(name in ('news','financialStatements','brokerActivity'))
+        value=self.request('tools/call',dict(name=name,arguments=arguments))['structuredContent']
+        return value.get('result',value)
+
+
+class Collector:
+    """Consume existing cache read-only or use a separately authorized MCP session."""
+    def __init__(self):
+        self.offset=0
+        self.seen={}
+        self.status={'errors':0,'accepted':0,'last_cycle_ms':None,'universe':0}
+
+    def cycle(self,symbols,accept,now):
+        require(symbols)
+        meta_path=os.getenv('FI_METADATA')
+        try:
+            meta=json.loads(Path(meta_path).read_text()) if meta_path else {}
+        except (OSError,ValueError):
+            meta={}
+            self.status['errors']+=1
+        folder=os.getenv('FI_CACHE')
+        token_path=os.getenv('FI_TOKEN_FILE')
+        require(bool(folder)!=bool(token_path))
+        client=Client(json.loads(Path(token_path).read_text())['access_token']) if token_path else None
+        count=min(len(symbols),int(os.getenv('FI_BATCH','5')))
+        require(1<=count<=576)
+        batch=(symbols+symbols)[self.offset:self.offset+count]
+        self.status['universe']=len(symbols)
+        def emit(row):
+            accept(('/internal/v1/research',row))
+            self.status['accepted']+=1
+        try:
+            if client:
+                items=client.read('news',mode='general',source='KAP',last=50)
+            else:
+                file=Path(folder)/'kap.json'
+                items=json.loads(file.read_text()) if file.exists() else []
+            for item in kap(items,now):
+                if item['symbol'] in symbols:
+                    emit(item)
+        except Exception:
+            self.status['errors']+=1
+        for symbol in batch:
+            for kind in ('financial','takas'):
+                try:
+                    if client:
+                        if kind=='financial':
+                            data=client.read('financialStatements',type='all',codes=[symbol],limit=1)
+                        else:
+                            data=client.read('brokerActivity',mode='last',codes=[symbol],last=20,sortby='Amount',limit=10)
+                        record=dict(source='FORINVEST',observed_ms=int(time.time()*1000),kind=kind,data=data)
+                    else:
+                        path=Path(folder)/(symbol+'.'+kind+'.json')
+                        if not path.is_file():
+                            self.status['errors']+=1
+                            continue
+                        version=path.stat().st_mtime_ns
+                        if self.seen.get(path)==version:
+                            continue
+                        record=json.loads(path.read_text())
+                        require(record['kind']==kind)
+                    emit(raw_record(record,symbol,meta))
+                    if not client:
+                        self.seen[path]=version
+                except Exception:
+                    self.status['errors']+=1
+        self.offset=(self.offset+count)%len(symbols)
+        self.status['last_cycle_ms']=int(time.time()*1000)
+
+    def run(self,stop,catalog,accept):
+        while not stop.is_set():
+            try:
+                now=int(time.time()*1000)
+                self.cycle(catalog(now)[0],accept,now)
+            except Exception:
+                self.status['errors']+=1
+            try:
+                delay=max(30,int(os.getenv('FI_INTERVAL','120')))
+            except ValueError:
+                delay=120
+                self.status['errors']+=1
+            stop.wait(delay)
