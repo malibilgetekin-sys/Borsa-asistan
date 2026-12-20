@@ -68,7 +68,7 @@ jobs:
       - name: Android 16 kurulum denemesi
         timeout-minutes: 10
         run: |
-          bash deploy/emulator16.sh 2>&1 | tee ci-results/emulator.txt || { echo "::error::$(tail -5 ci-results/emulator.txt | tr '\n' ' ')"; exit 1; }
+          bash deploy/emulator16.sh 2>&1 | tee ci-results/emulator.txt || { echo "::error::$(tail -15 ci-results/emulator.txt | tr '\n' ' ')"; exit 1; }
           echo "::notice::$(tail -1 ci-results/emulator.txt)"
 
       - name: Paket ve geri dönüş testleri
