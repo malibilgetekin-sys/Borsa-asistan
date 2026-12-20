@@ -2,6 +2,11 @@ name: Android APK Build
 
 on:
   workflow_dispatch:
+    inputs:
+      publish_verified:
+        description: Kurulu APK ile doğrulanmış güncellemeyi yayımla
+        type: boolean
+        default: false
   push:
     branches:
       - main
@@ -50,23 +55,22 @@ jobs:
 
       - name: APK oluştur
         run: |
-          gradle assembleDebug lintDebug 2>&1 | tee ci-results/android.txt
+          python3 -B deploy/phone_test.py 2>&1 | tee ci-results/transfer.txt
+          gradle -PbistMigration=true assembleDebug
+          gradle assembleDebug lintDebug assembleRelease 2>&1 | tee ci-results/android.txt
+          "$ANDROID_HOME/build-tools/34.0.0/apksigner" verify app/build/outputs/apk/debug/app-debug.apk
 
       - name: Paket ve geri dönüş testleri
         run: |
           python3 deploy/package.py
           python3 -B deploy/upgrade_test.py 2>&1 | tee ci-results/upgrade.txt
           (cd build/BIST-Server-576 && sha256sum -c SHA256SUMS)
-          mkdir -p build/apk
-          cp app/build/outputs/apk/debug/app-debug.apk build/apk/BIST-Asistan-1.6-debug.apk
-          "$ANDROID_HOME/build-tools/34.0.0/apksigner" verify --print-certs build/apk/BIST-Asistan-1.6-debug.apk > build/apk/certificate.txt
-          cp deploy/apk_check.py build/apk/
-          (cd build/apk && sha256sum *.apk *.txt *.py > SHA256SUMS && sha256sum -c SHA256SUMS)
+          ANDROID_BUILD_TOOLS="$ANDROID_HOME/build-tools/34.0.0" python3 -B deploy/sign_test.py | tee ci-results/signing.txt
           mkdir -p build/source
           cp 'BIST_ASISTAN_ANDROID_PROJE_YENI(1).zip' build/source/
           python3 -m zipfile -t build/source/*.zip
           (cd build/source && sha256sum *.zip > SHA256SUMS && sha256sum -c SHA256SUMS)
-          sha256sum build/{BIST-Server-576,apk,source}/SHA256SUMS | tee ci-results/manifests.txt
+          sha256sum build/{BIST-Server-576,source}/SHA256SUMS | tee ci-results/manifests.txt
           (cd ci-results && sha256sum *.txt > SHA256SUMS && sha256sum -c SHA256SUMS)
 
       - name: Test sonuçlarını yükle
@@ -93,10 +97,25 @@ jobs:
           if-no-files-found: error
           path: build/BIST-Server-576/
 
-      - name: APK dosyasını yükle
-        if: github.event_name != 'pull_request'
+      - name: Kurulu sürümle imza ve sürüm kodu karşılaştırması
+        if: github.event_name == 'workflow_dispatch' && inputs.publish_verified && github.ref == 'refs/heads/develop/bist-intelligence'
+        env:
+          INSTALLED_CERT: ${{ vars.BIST_INSTALLED_CERT_SHA256 }}
+          INSTALLED_CODE: ${{ vars.BIST_INSTALLED_VERSION_CODE }}
+          INSTALLED_APP: ${{ vars.BIST_INSTALLED_APP_ID }}
+          KEYSTORE_B64: ${{ secrets.BIST_ANDROID_KEYSTORE_B64 }}
+          STORE_PASSWORD: ${{ secrets.BIST_ANDROID_STORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.BIST_ANDROID_KEY_PASSWORD }}
+          SIGN_ALIAS: ${{ secrets.BIST_ANDROID_KEY_ALIAS }}
+        run: |
+          export ANDROID_BUILD_TOOLS="$ANDROID_HOME/build-tools/34.0.0"
+          python3 -B deploy/sign_android.py
+          (cd build/verified-apk && sha256sum -c SHA256SUMS)
+
+      - name: Yalnızca doğrulanmış güncellemeyi yükle
+        if: success() && github.event_name == 'workflow_dispatch' && inputs.publish_verified && github.ref == 'refs/heads/develop/bist-intelligence'
         uses: actions/upload-artifact@v4
         with:
           name: BIST-Android-APK
           if-no-files-found: error
-          path: build/apk/
+          path: build/verified-apk/

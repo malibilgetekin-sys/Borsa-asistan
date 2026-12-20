@@ -7,7 +7,11 @@ android {
         applicationId 'com.kisiselborsa.asistani'
         minSdk 23
         targetSdk 35
-        versionCode 8
+        if (project.findProperty('bistMigration') == 'true') {
+            applicationIdSuffix '.migration'
+            versionNameSuffix '-migration'
+        }
+        versionCode 9
         versionName '1.6-dev'
     }
 }

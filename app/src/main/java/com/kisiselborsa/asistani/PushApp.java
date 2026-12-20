@@ -20,7 +20,7 @@ public class PushApp extends Application {
         }
         if(prefs.contains("options")){
             try{init(new JSONObject(prefs.getString("options","")));}
-            catch(Exception invalid){prefs.edit().clear().apply();}
+            catch(Exception invalid){/* Keep registration settings for a subsequent retry. */}
         }
     }
     private void init(JSONObject c) throws Exception {

@@ -32,12 +32,16 @@ public class MainActivity extends Activity {
         super.onCreate(b);
         getWindow().setStatusBarColor(0xFF124B38);
         getWindow().setNavigationBarColor(0xFF124B38);
-        load();
+        if(!load()){
+            setContentView(text("Portföy okunamadı. Kayıtlar korunuyor. Uygulama verilerini silmeyin.",16,true));
+            return;
+        }
         draw();
     }
-    private void load(){
+    private boolean load(){
         try { items=new JSONArray(getSharedPreferences(PREF,0).getString(KEY,"[]")); }
-        catch(Exception e){items=new JSONArray();}
+        catch(Exception e){return false;}
+        return true;
     }
     private void save(){
         getSharedPreferences(PREF,0).edit().putString(KEY,items.toString()).apply();
@@ -69,6 +73,11 @@ public class MainActivity extends Activity {
         summary.setBackgroundColor(0xFFE2EEE8); root.addView(summary);
         dataStatus=text(buildSavedDataStatus(),13,false);
         root.addView(dataStatus);
+        if(getPackageName().endsWith(".migration") && canImport()){
+            root.addView(text("Ayrı geçiş uygulaması · Eski uygulama korunur. Bildirimler yeniden eşleştirilmelidir.",14,true));
+            root.addView(button("Yerel portföy kopyasını aç",()->startActivityForResult(
+                new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"),610)));
+        }
         root.addView(button("Telefon bildirimlerini eşleştir",this::pairDialog));
         root.addView(button("Piyasa taraması · deneysel",this::scanDialog));
         root.addView(button("Risk ve lot hesabı",this::riskDialog));
@@ -413,9 +422,47 @@ public class MainActivity extends Activity {
                 "Doğrulanmış gecikmeli fiyatlı portföy değeri: %.2f TL\nDoğrulanmış hisselerin maliyeti: %.2f TL\nBrüt K/Z: %+.2f TL\nKomisyon tahmini sonrası net K/Z: %+.2f TL\n\nFiyatı doğrulanmamış / güncellemesi başarısız: %.0f lot · %.2f TL maliyet (toplama dahil değil)",
                 verifiedValue,verifiedBasis,pl,netPL,unverifiedLots,unverifiedBasis));
     }
+    private boolean canImport(){
+        return items!=null && items.length()==0 && !updatingQuotes &&
+                getSharedPreferences(PREF,0).getAll().isEmpty();
+    }
+
+    @Override protected void onActivityResult(int request,int result,Intent selected){
+        super.onActivityResult(request,result,selected);
+        if(request!=610 || result!=RESULT_OK || selected==null || selected.getData()==null ||
+                !getPackageName().endsWith(".migration") || !canImport()) return;
+        executor.execute(()->{
+            try(InputStream in=getContentResolver().openInputStream(selected.getData())){
+                ByteArrayOutputStream out=new ByteArrayOutputStream();
+                byte[] chunk=new byte[4096];
+                int count;
+                while((count=in.read(chunk))!=-1){
+                    if(out.size()+count>4194304) throw new IOException();
+                    out.write(chunk,0,count);
+                }
+                PortfolioTransfer copy=new PortfolioTransfer(out.toString("UTF-8"));
+                main.post(()->{
+                    if(isFinishing() || isDestroyed() || !canImport()) return;
+                    new AlertDialog.Builder(this).setTitle("Portföy aktarımı")
+                        .setMessage(copy.items.length()+" hisse ve varsa komisyon oranları bu boş uygulamaya aktarılsın mı?")
+                        .setNegativeButton("Vazgeç",null)
+                        .setPositiveButton("Aktar",(d,w)->{
+                            if(!canImport()) return;
+                            SharedPreferences.Editor edit=getSharedPreferences(PREF,0).edit().putString(KEY,copy.items.toString());
+                            if(copy.buy!=null) edit.putFloat("buyFeeRate",copy.buy);
+                            if(copy.sell!=null) edit.putFloat("sellFeeRate",copy.sell);
+                            if(edit.commit()) recreate();
+                            else Toast.makeText(this,"Yazma doğrulanamadı. Eski uygulamayı koruyun.",Toast.LENGTH_LONG).show();
+                        }).show();
+                });
+            }catch(Exception invalid){
+                main.post(()->Toast.makeText(this,"Geçersiz kopya. Aktarım yapılmadı.",Toast.LENGTH_LONG).show());
+            }
+        });
+    }
     @Override protected void onResume(){
         super.onResume();
-        if(!updatingQuotes){refresh();dataStatus.setText(buildSavedDataStatus());}
+        if(dataStatus!=null && !updatingQuotes){refresh();dataStatus.setText(buildSavedDataStatus());}
     }
     @Override protected void onDestroy(){super.onDestroy();network.shutdownNow();executor.shutdownNow();}
     private void pairDialog(){
