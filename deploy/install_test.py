@@ -10,6 +10,14 @@ import sys
 import tempfile
 import time
 
+def report_error(kind, error, trace):
+    import traceback
+    lines=traceback.extract_tb(trace)
+    if os.getenv('GITHUB_ACTIONS'):
+        print('::error::Installer verification '+kind.__name__+' line '+str(lines[-1].lineno))
+    sys.__excepthook__(kind,error,trace)
+sys.excepthook=report_error
+
 script=Path(__file__).resolve().parents[1]/'kur.py'
 with tempfile.TemporaryDirectory() as tmp:
     root=Path(tmp)/'instance'
@@ -17,6 +25,11 @@ with tempfile.TemporaryDirectory() as tmp:
     def cmd(*args,ok=True):
         r=subprocess.run([sys.executable,str(script),*args],env=env,capture_output=True,timeout=60)
         if (r.returncode==0)!=ok:
+            if os.getenv("GITHUB_ACTIONS"):
+                import re
+                paths=re.findall(r'([a-z_]+.py)", line ([0-9]+)',r.stderr.decode(errors='replace'))
+                errors=re.findall(r'([A-Za-z]+Error|Exception|SystemExit|FAILED|Permission denied)',r.stderr.decode(errors='replace'))
+                print(f"::error::Command {args[0]} rc {r.returncode} frames {paths[-6:]} type {errors[-4:]}")
             raise AssertionError((args,r.returncode,r.stderr[-800:]))
         return r.stdout.decode()
     cmd('install')
