@@ -8,7 +8,7 @@ import unittest
 from unittest.mock import patch
 
 import fi_export
-from test_forinvest import financial, NOW, META, CUST
+from test_forinvest import financial, NOW, META, CUST, EVENT
 import server
 
 
@@ -55,6 +55,22 @@ class ExportTest(unittest.TestCase):
         with self.assertRaises(OSError):
             self.publish()
 
+    def test_snapshot_isolation(self):
+        path=self.raw/'market.json'
+        row=dict(Code='ABC',DateTime='2026-12-18T18:10:01.456+03:00',Last=17,TotalVolume=420)
+        path.write_text(json.dumps(dict(result=[row])))
+        self.assertEqual(self.publish()['snapshots']['ABC']['status'],'UNVERIFIED')
+        for changes in (dict(DateTime='2099-12-25T18:00:00+03:00'),dict(Last=0),dict(TotalVolume=-1)):
+            path.write_text(json.dumps(dict(result=[dict(row,**changes)])))
+            self.assertFalse(self.publish()['snapshots'])
+
+    def test_headlines(self):
+        for channel in ('KAP','FRKS'):
+            event=dict(EVENT,ref=channel+'|tr|42',secret='PRIVATE_AUTH_MARKER')
+            (self.raw/(channel.lower()+'.json')).write_text(json.dumps(dict(result=[event,event])))
+        result=self.publish()
+        self.assertEqual([e['kind'] for e in result['events']],['KAP','NEWS'])
+
     def test_metadata(self):
         self.meta.unlink()
         self.assertEqual(self.publish()['pending'],['ABC'])
@@ -74,6 +90,7 @@ class ExportTest(unittest.TestCase):
             self.publish()
             server.load_export()
             self.assertFalse(server._research.latest)
+            self.assertEqual(set(server._fi_previews['ABC']['required']),{'sector','unit','currency','calendar_ytd'})
             self.assertFalse(server._fi_previews['ABC']['eligible'])
             self.assertEqual(server._fi_previews['ABC']['sections']['income']['source_values']['revenue'],100)
             self.assertEqual(server._collector.status['metadata_pending'],1)

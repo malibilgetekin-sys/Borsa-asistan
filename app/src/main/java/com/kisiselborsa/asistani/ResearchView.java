@@ -46,6 +46,26 @@ public final class ResearchView {
 
     public static String render(int mode,String symbol,JSONObject data) throws JSONException {
         StringBuilder b=new StringBuilder("Deneysel kayıt · İstanbul saati · canlı veri doğrulanmadı\n");
+        if(mode==5) {
+            String conn=data.getString("connection"), session=data.getString("session");
+            JSONObject r=data.getJSONObject("research");
+            b.append(date(data.getLong("observed_ms"))).append("\nVeri bağlantısı · ")
+                .append("CONNECTED".equals(conn)?"Bağlı":"DISCONNECTED".equals(conn)?"Koptu":
+                    "TIMEOUT".equals(conn)?"Zaman aşımı":"AWAITING".equals(conn)?"Bildirim bekleniyor":"Yapılandırılmadı")
+                .append("\nSeans · ").append("CLOSED".equals(session)?"Kapalı":"OPEN".equals(session)?"Açık":
+                    "HALTED".equals(session)?"Durduruldu":"Bilinmiyor")
+                .append("\nEvren · ").append(data.getBoolean("universe_valid")?String.valueOf(data.getInt("universe_size")):"Doğrulanamadı")
+                .append("\nGüncel kayıt sayıları\nFiyat ").append(data.getInt("fresh_quotes"))
+                .append(" · Derinlik ").append(data.getInt("fresh_books")).append(" · AKDE ").append(data.getInt("fresh_akde"))
+                .append("\n\nAraştırma aktarımı · ").append(r.optBoolean("export_ok")?"Çalışıyor":"Doğrulanmadı")
+                .append("\nFinansal ").append(r.optInt("financial")).append(" · Takas ").append(r.optInt("custody"))
+                .append("\nMetadata bekleyen ").append(r.optInt("metadata_pending")).append(" · Reddedilen ").append(r.optInt("rejected"));
+            JSONObject fields=r.optJSONObject("metadata_fields");
+            if(fields!=null)b.append("\nEksik veya uyumsuz alanlar\nSektör ").append(fields.optInt("sector"))
+                .append(" · Para birimi ").append(fields.optInt("currency")).append(" · Ölçek ").append(fields.optInt("unit"))
+                .append(" · Dönem ").append(fields.optInt("calendar_ytd"));
+            return b.append("\n\nBildirim cihazı · ").append(data.optBoolean("device_registered")?"Kayıt mevcut, teslim doğrulanmadı":"Kayıt doğrulanmadı").toString();
+        }
         if(mode==0) {
             scan(data,b);
             JSONArray changes=data.getJSONArray("reversals");
@@ -63,6 +83,11 @@ public final class ResearchView {
             boolean verified=data.optBoolean("provider_verified",false);
             b.append(symbol).append(" · ").append(verified?data.getString("status"):"BEKLE")
                 .append("\n").append(verified?data.getString("reason"):data.optBoolean("pending_review")?"Pozisyon için işlem teyidi bekleniyor.":"Doğrulanmış veri yetersiz.");
+            JSONObject snap=data.optJSONObject("forinvest_snapshot");
+            if(snap!=null && "UNVERIFIED".equals(snap.optString("status")))
+                b.append("\nForInvest arşivi · gecikme bilinmiyor · ").append(date(snap.getLong("exchange_ts_ms")))
+                 .append("\nSon fiyat ").append(amount(snap.getDouble("last"))).append(" · Hacim ").append(amount(snap.getDouble("volume")));
+            if(data.has("unverified_statement")) b.append("\nFinansal rapor doğrulama bekliyor. Puanlamaya alınmadı.");
             JSONObject reentry=data.optJSONObject("reentry");
             if(verified && reentry!=null && reentry.optBoolean("eligible"))
                 b.append("\nYeniden giriş incelemesi · net getiri/risk ").append(amount(reentry.getDouble("reward_risk")));

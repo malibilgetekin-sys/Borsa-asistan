@@ -20,6 +20,8 @@ public class ReportTest {
         JSONObject outside=new JSONObject(reader.readLine());
         assert ResearchView.outside(outside,java.util.Collections.emptySet()).contains("ABC");
         assert !ResearchView.outside(outside,java.util.Collections.singleton("ABC")).contains("ABC");
+        String health=ResearchView.render(5,"",new JSONObject(reader.readLine()));
+        assert health.contains("Seans") && health.contains("doğrulanmadı") && health.contains("Fiyat"):health;
         System.out.println("PASS HTTP -> JVM reports");
     }
 }

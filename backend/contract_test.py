@@ -32,7 +32,7 @@ def run():
              asks=[dict(price=100+i,quantity=2) for i in range(25)]))
         server.record_scan()
         lines=[]
-        for path in ('scan/experimental','scan/history','research/ABC','market/ABC','opportunities'):
+        for path in ('scan/experimental','scan/history','research/ABC','market/ABC','opportunities','status'):
             status,result=case.request('GET','/v1/'+path,'client-test')
             assert status==200
             lines.append(json.dumps(result))

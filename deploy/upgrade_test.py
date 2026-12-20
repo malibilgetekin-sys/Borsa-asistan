@@ -72,6 +72,10 @@ class Update(unittest.TestCase):
 
     def test_worker_failure_reverts_both_units(self):
         unit = self.base/'worker.service'
+        (self.base/'worker').mkdir()
+        root_patch = patch.object(u,'ROOT',self.base)
+        root_patch.start()
+        self.addCleanup(root_patch.stop)
         def health(port):
             return dict(release=self.tag,scan_ok=True,universe=576) if self.drop.exists() else dict(status='ok')
         with patch.object(u,'inspect_units',return_value=set()),patch.object(u,'probe',side_effect=health),patch.object(u,'restart'),patch.object(u,'system',side_effect=[RuntimeError(),None,None]):
@@ -79,6 +83,15 @@ class Update(unittest.TestCase):
                 u.activate(self.drop,self.config,self.tag,123,worker=(unit,u.worker_config(self.base)))
             self.assertFalse(unit.exists())
             self.assertFalse(self.drop.exists())
+
+    def test_backup_integrity(self):
+        folder=self.base/'saved'
+        old=u.HEADER+b'old'
+        u.backup(folder,old)
+        self.assertEqual(u.saved(folder),old)
+        (folder/'gateway.conf').write_bytes(b'bad')
+        with self.assertRaises(RuntimeError):
+            u.saved(folder)
 
     def test_success(self):
         def health(port):

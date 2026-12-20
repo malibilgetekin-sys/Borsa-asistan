@@ -64,7 +64,7 @@ public class MainActivity extends Activity {
         root.setPadding(dp(18),dp(18),dp(18),dp(24));
         root.setBackgroundColor(0xFFF5F7F6); scroll.addView(root);
         root.addView(text("Mehmet Ali BIST Intelligence",24,true));
-        root.addView(text("Portföy ve gecikmeli piyasa verisi · 1.5 geliştirme",14,false));
+        root.addView(text("Portföy ve gecikmeli piyasa verisi · 1.6 geliştirme",14,false));
         summary=text("",16,true); summary.setPadding(dp(12),dp(12),dp(12),dp(12));
         summary.setBackgroundColor(0xFFE2EEE8); root.addView(summary);
         dataStatus=text(buildSavedDataStatus(),13,false);
@@ -488,7 +488,7 @@ public class MainActivity extends Activity {
         TextView view=text("Yalnızca kendi HTTPS sunucunuzu kullanın. Anahtar kaydedilmez.",14,false);
         Spinner mode=new Spinner(this);
         mode.setAdapter(new ArrayAdapter<String>(this,android.R.layout.simple_spinner_dropdown_item,
-                new String[]{"Baskı ve dönüşler","Tarama geçmişi","Hisse araştırması","Derinlik ve işlemler","Portföy dışı inceleme"}));
+                new String[]{"Baskı ve dönüşler","Tarama geçmişi","Hisse araştırması","Derinlik ve işlemler","Portföy dışı inceleme","Veri ve bağlantı durumu"}));
         form.addView(mode);
         EditText ticker=field("Hisse kodu (araştırma veya derinlik)",InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS);
         form.addView(ticker);
@@ -502,7 +502,7 @@ public class MainActivity extends Activity {
                 ticker.setError("Hisse kodu gerekli");
                 return;
             }
-            String path=new String[]{"scan/experimental","scan/history","research/"+symbol,"market/"+symbol,"opportunities"}[selected];
+            String path=new String[]{"scan/experimental","scan/history","research/"+symbol,"market/"+symbol,"opportunities","status"}[selected];
             Set<String> holdings=new HashSet<>();
             for(int i=0;i<items.length();i++) holdings.add(items.optJSONObject(i).optString("code").replaceFirst("[.]IS$",""));
             secret.setText("");

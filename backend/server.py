@@ -10,6 +10,7 @@ from __future__ import annotations
 from collections import deque
 from pathlib import Path
 import push
+from availability import Availability
 import feed
 import forinvest
 import watchlist
@@ -53,6 +54,8 @@ _counters = {"quotes_received": 0, "books_received": 0, "trades_received": 0, "r
 _history = deque(maxlen=60)
 
 
+_availability=Availability()
+_akde={}
 _generation=0
 _scan_health={'errors':0,'consecutive_errors':0,'last_success_ms':None}
 
@@ -63,6 +66,7 @@ def invalidate_stream():
         _generation+=1
         _quotes.clear()
         _books.clear()
+        _akde.clear()
         _trades.clear()
         _analysis.previous_books.clear()
         _analysis.anchors.clear()
@@ -284,6 +288,20 @@ def _reject_constant(value):
 def accept_record(record):
     path,payload=record
     with _lock:
+        if path == "/internal/v1/feed-status":
+            try:
+                _availability.receive(payload, time.time_ns()//1000000)
+            except ValueError:
+                raise ValidationError("invalid feed status") from None
+            if not payload['connected'] or payload['session'] in ('CLOSED','HALTED'):
+                invalidate_stream()
+            return dict(symbol=None)
+        if path in ("/internal/v1/quote","/internal/v1/order-book","/internal/v1/depth-parts",
+                    "/internal/v1/trade","/internal/v1/akde") and os.getenv('BIST_FEED_SOURCE'):
+            state = _availability.state(time.time_ns()//1000000)
+            if (not isinstance(payload,dict) or payload.get('source')!=os.getenv('BIST_FEED_SOURCE')
+                    or state['session']!='OPEN' or not state['provider_connected']):
+                raise ValidationError("inactive market feed")
         if path == "/internal/v1/quote":
             value = accept_quote(payload)
         elif path == "/internal/v1/akde":
@@ -307,6 +325,7 @@ def accept_record(record):
             value['net']=[list(pair) for pair in value['net']]
             if not _store.put("akde",value):
                 raise ValidationError("conflicting distribution")
+            _akde[symbol]=value
         elif path == "/internal/v1/research":
             try:
                 payload["symbol"] = _symbol(payload["symbol"])
@@ -341,6 +360,7 @@ def accept_record(record):
 
 _published = {}
 _fi_previews = {}
+_fi_snapshots = {}
 
 
 def load_export():
@@ -354,7 +374,16 @@ def load_export():
         if row['symbol'] in symbols and row['kind'] in ('financial','custody'):
             fresh.ingest(row, now)
     with _lock:
+        for event in data.get('events',[]):
+            if event['symbol'] in symbols and event['kind'] in ('KAP','NEWS'):
+                try:
+                    _research.ingest(event,now)
+                except ValueError:
+                    _collector.status['errors'] += 1
         _fi_previews.clear()
+        _fi_snapshots.clear()
+        _fi_snapshots.update({s:v for s,v in data.get('snapshots',{}).items() if s in symbols
+                              and 0<=now-v['exchange_ts_ms']<=7*86400000})
         _fi_previews.update({s:v for s,v in data.get('previews',{}).items() if s in symbols})
         for key, prior in _published.items():
             if key not in fresh.latest and _research.latest.get(key) is prior:
@@ -371,6 +400,9 @@ def load_export():
         _collector.status.update(last_cycle_ms=now, universe=len(symbols),
             accepted=len(_published), metadata_pending=len(symbols.intersection(data['pending'])),
             financial=sum(k[1]=='financial' for k in _published), rejected=data['rejected'],
+            custody=sum(k[1]=='custody' for k in _published),
+            metadata_fields={key:sum(key in v.get('required',[]) for v in _fi_previews.values())
+                             for key in ('currency','unit','calendar_ytd','sector','format')},
             export_ms=data['updated_ms'], export_ok=True)
 
 
@@ -385,7 +417,8 @@ def follow_export(stop):
                         del _research.latest[key]
                 _published.clear()
                 _fi_previews.clear()
-                _collector.status.update(accepted=0, financial=0, export_ok=False)
+                _fi_snapshots.clear()
+                _collector.status.update(accepted=0, financial=0, custody=0, metadata_fields={}, metadata_pending=0, export_ok=False)
                 _collector.status['errors'] += 1
 
 
@@ -480,6 +513,9 @@ class Handler(BaseHTTPRequestHandler):
             with _lock:
                 result = _analysis.report(match.group(1).upper(), _quotes, _books, _trades,
                                           int(time.time()*1000), MAX_AGE_MS)
+                snapshot=_fi_snapshots.get(match.group(1).upper())
+                if snapshot and 0<=time.time_ns()//1000000-snapshot['exchange_ts_ms']<=7*86400000:
+                    result['forinvest_snapshot']=snapshot
                 if match.group(1).upper() in _fi_previews:
                     result['unverified_statement'] = _fi_previews[match.group(1).upper()]
             self._json(200, result)
@@ -499,8 +535,27 @@ class Handler(BaseHTTPRequestHandler):
             return
         if self.path == "/v1/status":
             with _lock:
-                status={"provider_connected": False,"research":dict(_collector.status), "scanner":dict(_scan_health),
-                                 "provider_note": "Matriks credentials and protobuf schemas are not configured",
+                now=time.time_ns()//1000000
+                try:
+                    universe=set(feed.universe(now)[0])
+                    valid=bool(universe)
+                except (ValueError,OSError,TypeError,RecursionError):
+                    universe=set()
+                    valid=False
+                def count(rows):
+                    return sum(sym in universe and 0<=now-row['exchange_ts_ms']<=MAX_AGE_MS
+                               for sym,row in rows.items())
+                try:
+                    push.settings()
+                    paired=push.token_ok(Path(os.environ['FCM_DEVICE_FILE']).read_text().strip())
+                except (ValueError,OSError,KeyError):
+                    paired=False
+                status={**_availability.state(now), "observed_ms":now,
+                        "universe_valid":valid, "universe_size":len(universe),
+                        "fresh_quotes":count(_quotes), "fresh_books":count(_books),
+                        "fresh_akde":count(_akde), "device_registered":paired,
+                        "provider_verified":False,"research":dict(_collector.status), "scanner":dict(_scan_health),
+                                 "provider_note": "Bağlantı bildirimi veri lisansını veya gecikmesiz yayını kanıtlamaz",
                                  "quotes": len(_quotes), "order_books": len(_books),
                                  "trades_symbols": len(_trades), "counters": dict(_counters)}
             self._json(200,status)
@@ -534,6 +589,10 @@ class Handler(BaseHTTPRequestHandler):
                 aligned=bool(quote and book and dist and quote['source']==book['source']==dist['source']
                     and max(x['exchange_ts_ms'] for x in (quote,book,dist))-min(x['exchange_ts_ms'] for x in (quote,book,dist))<=min(MAX_AGE_MS,1000))
                 result.update(observed_ms=now,provider_verified=False,akde=dist if aligned else None)
+                for key in ('quote','order_book'):
+                    if result[key]:
+                        result[key]=dict(result[key],status='UNVERIFIED')
+                result['recent_trades']=[dict(t,status='UNVERIFIED') for t in result['recent_trades']]
             self._json(200, result)
             return
         self._json(404, {"error": "not_found"})

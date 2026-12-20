@@ -13,6 +13,9 @@ permissions:
 
 jobs:
   build:
+    defaults:
+      run:
+        shell: bash
     runs-on: ubuntu-latest
 
     steps:
@@ -33,28 +36,54 @@ jobs:
           gradle-version: 8.7
 
       - name: Python ve Java testleri
-        run: bash check.sh
+        run: |
+          mkdir -p ci-results
+          git rev-parse HEAD > ci-results/revision.txt
+          bash check.sh 2>&1 | tee ci-results/tests.txt
 
       - name: Linux izin sınırı testi
         if: github.event_name == 'push'
-        run: cd backend && sudo /usr/bin/python3 -B -m unittest test_fi_export.ExportTest.test_linux_boundary
+        run: cd backend && sudo /usr/bin/python3 -B -m unittest test_fi_export.ExportTest.test_linux_boundary 2>&1 | tee ../ci-results/linux.txt
 
       - name: İzole kurulum ve geri yükleme
-        run: python3 -B deploy/install_test.py
+        run: python3 -B deploy/install_test.py 2>&1 | tee ci-results/install.txt
 
       - name: APK oluştur
         run: |
-          gradle assembleDebug lintDebug
+          gradle assembleDebug lintDebug 2>&1 | tee ci-results/android.txt
 
       - name: Paket ve geri dönüş testleri
         run: |
           python3 deploy/package.py
-          python3 -B deploy/upgrade_test.py
+          python3 -B deploy/upgrade_test.py 2>&1 | tee ci-results/upgrade.txt
           (cd build/BIST-Server-576 && sha256sum -c SHA256SUMS)
           mkdir -p build/apk
-          cp app/build/outputs/apk/debug/app-debug.apk build/apk/BIST-Asistan-1.5-debug.apk
-          "$ANDROID_HOME/build-tools/34.0.0/apksigner" verify build/apk/BIST-Asistan-1.5-debug.apk
-          (cd build/apk && sha256sum *.apk > SHA256SUMS)
+          cp app/build/outputs/apk/debug/app-debug.apk build/apk/BIST-Asistan-1.6-debug.apk
+          "$ANDROID_HOME/build-tools/34.0.0/apksigner" verify --print-certs build/apk/BIST-Asistan-1.6-debug.apk > build/apk/certificate.txt
+          cp deploy/apk_check.py build/apk/
+          (cd build/apk && sha256sum *.apk *.txt *.py > SHA256SUMS && sha256sum -c SHA256SUMS)
+          mkdir -p build/source
+          cp 'BIST_ASISTAN_ANDROID_PROJE_YENI(1).zip' build/source/
+          python3 -m zipfile -t build/source/*.zip
+          (cd build/source && sha256sum *.zip > SHA256SUMS && sha256sum -c SHA256SUMS)
+          sha256sum build/{BIST-Server-576,apk,source}/SHA256SUMS | tee ci-results/manifests.txt
+          (cd ci-results && sha256sum *.txt > SHA256SUMS && sha256sum -c SHA256SUMS)
+
+      - name: Test sonuçlarını yükle
+        if: github.event_name != 'pull_request'
+        uses: actions/upload-artifact@v4
+        with:
+          name: BIST-Test-Sonuclari
+          if-no-files-found: error
+          path: ci-results/
+
+      - name: Kaynak arşivini yükle
+        if: github.event_name != 'pull_request'
+        uses: actions/upload-artifact@v4
+        with:
+          name: BIST-Kaynak
+          if-no-files-found: error
+          path: build/source/
 
       - name: Sunucu kurulum paketini yükle
         if: github.event_name != 'pull_request'

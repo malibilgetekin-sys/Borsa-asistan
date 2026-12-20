@@ -156,6 +156,21 @@ def atomic(path, data):
     os.replace(out.name, path)
 
 
+def backup(folder, old):
+    folder.mkdir(mode=0o700)
+    data = old if old is not None else b''
+    atomic(folder/'gateway.conf',data)
+    atomic(folder/'sha256',hashlib.sha256(data).hexdigest().encode())
+    require(saved(folder)==old,'Yedek doğrulanamadı')
+
+
+def saved(folder):
+    data = (folder/'gateway.conf').read_bytes()
+    require(hashlib.sha256(data).hexdigest()==(folder/'sha256').read_text(), 'Yedek bozulmuş')
+    require(not data or data.startswith(HEADER), 'Yedek biçimi hatalı')
+    return data or None
+
+
 def restart():
     system('daemon-reload')
     system('reset-failed', GATE)
@@ -189,6 +204,10 @@ def activate(drop, config, tag, port, timeout=35, worker=None):
             time.sleep(0.5)
         raise RuntimeError('Ağ geçidi sağlık kontrolü başarısız')
 
+    archive = None
+    if worker:
+        archive = ROOT/worker[0].stem.removeprefix('bist576-export-')/'rollback'
+        backup(archive,old)
     try:
         if worker:
             atomic(worker[0], worker[1])
@@ -199,13 +218,13 @@ def activate(drop, config, tag, port, timeout=35, worker=None):
             system('is-active', '--quiet', worker[0].name)
     except BaseException:
         try:
-            atomic(drop, old)
+            atomic(drop, saved(archive) if archive else old)
             restart()
+            verify(baseline.get('release'))
             if worker:
                 system('stop',worker[0].name)
                 worker[0].unlink(missing_ok=True)
                 system('daemon-reload')
-            verify(baseline.get('release'))
         except BaseException as exc:
             raise RuntimeError('Geri yükleme doğrulanamadı. bist-gateway servisini kontrol edin') from exc
         raise RuntimeError('Güncelleme başarısız. Önceki sürüm geri yüklendi') from None

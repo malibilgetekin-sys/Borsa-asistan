@@ -11,7 +11,7 @@ import time
 
 if __name__ == '__main__':
     sys.path.insert(0, str(Path(__file__).resolve().parent))
-from forinvest import raw_record, lines
+from forinvest import raw_record, lines, headlines, market_snapshot
 from research import Research, require, number
 
 BASE = Path('/opt/bist/forinvest-test')
@@ -56,6 +56,20 @@ def metadata(record, catalog, symbol):
     return m
 
 
+def incomplete(record, catalog, symbol):
+    supplied = record.get('metadata',record['data'].get('metadata',{}))
+    if isinstance(supplied,dict):
+        supplied = supplied.get(symbol,supplied)
+    local = catalog.get(symbol,{})
+    if not isinstance(supplied,dict) or not isinstance(local,dict):
+        return ['format']
+    checks = dict(currency=lambda x:x=='TRY', unit=lambda x:type(x) is int and x==1,
+                  calendar_ytd=lambda x:x is True,
+                  sector=lambda x:isinstance(x,str) and bool(SECTOR.fullmatch(x) and x.strip()))
+    return [k for k,valid in checks.items() if not valid(local.get(k,supplied.get(k))) or
+            (k in supplied and (not valid(supplied[k]) or supplied[k]!=local.get(k,supplied[k])))]
+
+
 def preview(record, symbol, now):
     """Keep original units separate from all valuation and scoring inputs."""
     observed = record['observed_ms']
@@ -88,6 +102,24 @@ def publish(base, dest, gid):
         catalog = {}
     now = time.time_ns()//1000000
     result = dict(updated_ms=now, rows=[], pending=[], previews={}, metadata={}, rejected=0)
+    result['snapshots'] = {}
+    try:
+        result['snapshots'] = market_snapshot(read_json(raw/'market.json')['result'],now)
+    except FileNotFoundError:
+        pass
+    except (ValueError,KeyError,TypeError,AttributeError,OSError,ArithmeticError,RecursionError):
+        result['rejected'] += 1
+    result['events'] = []
+    for channel in ('KAP','FRKS'):
+        try:
+            wrapper = read_json(raw/(channel.lower()+'.json'))
+            items = wrapper['result']
+            require(isinstance(items,list) and len(items)<=500)
+            result['events'].extend(headlines(items,now,channel)[:1000])
+        except FileNotFoundError:
+            continue
+        except (ValueError,KeyError,TypeError,AttributeError,OSError,ArithmeticError,RecursionError):
+            result['rejected'] += 1
     for path in sorted(raw.iterdir()):
         match = NAME.fullmatch(path.name)
         if not match:
@@ -101,6 +133,7 @@ def publish(base, dest, gid):
                     meta = metadata(record, catalog, symbol)
                 except (ValueError, TypeError, KeyError, AttributeError):
                     result['previews'][symbol] = preview(record, symbol, now)
+                    result['previews'][symbol]['required'] = incomplete(record,catalog,symbol)
                     result['pending'].append(symbol)
                     continue
                 result['metadata'][symbol] = meta

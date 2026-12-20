@@ -21,11 +21,16 @@ def stamp(text):
 
 
 def kap(items,now):
+    return headlines(items,now,'KAP')
+
+
+def headlines(items,now,channel):
+    require(channel in ('KAP','FRKS'))
     require(isinstance(items,list))
     unique={}
     for item in items:
         ref=item['ref']
-        if not ref.startswith('KAP|'):
+        if not ref.startswith(channel+'|'):
             continue
         ts=stamp(item['publishDate'])
         title=' '.join(item['header'].split())
@@ -34,9 +39,26 @@ def kap(items,now):
         if not isinstance(item.get('relatedStock'),list): continue
         for code in item['relatedStock']:
             if CODE.fullmatch(code):
-                row=dict(kind='KAP',symbol=code,source='FORINVEST',event_id=ref,title=title,available_ms=ts)
+                row=dict(kind='KAP' if channel=='KAP' else 'NEWS',symbol=code,source='FORINVEST',event_id=ref,title=title,available_ms=ts)
                 require(unique.setdefault((code,ref),row)==row)
     return sorted(unique.values(),key=lambda x:x['available_ms'])
+
+
+def market_snapshot(items, now):
+    """ForInvest marketData projections have no proof of an undelayed stream."""
+    require(isinstance(items,list) and len(items)<=576)
+    result={}
+    for item in items:
+        symbol=item['Code']
+        ts=stamp(item['DateTime'])
+        value=item['Last']
+        volume=item['TotalVolume']
+        require(CODE.fullmatch(symbol) and symbol not in result and 0<ts<=now)
+        require(number(value) and value>0 and number(volume) and volume>=0)
+        if now-ts<=7*86400000:
+            result[symbol]=dict(source='FORINVEST',status='UNVERIFIED',exchange_ts_ms=ts,
+                                last=value,volume=volume)
+    return result
 
 
 def custody(data,symbol,observed):
@@ -200,6 +222,15 @@ class Collector:
                     emit(item)
         except Exception:
             self.status['errors']+=1
+        if os.getenv('FI_NEWS_CHANNEL')=='FRKS':
+            try:
+                items = (client.read('news',mode='general',source='FRKS',last=50) if client
+                         else json.loads((Path(folder)/'frks.json').read_text()))
+                for item in headlines(items,now,'FRKS'):
+                    if item['symbol'] in symbols:
+                        emit(item)
+            except Exception:
+                self.status['errors']+=1
         for symbol in batch:
             for kind in ('financial','takas'):
                 try:
