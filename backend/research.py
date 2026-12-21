@@ -56,6 +56,8 @@ def technical(rows, stamp):
         lows.append(low)
         volumes.append(volume)
     require(stamp-days[-1] <= 7*DAY)
+    turnover=sum(v*(h+l+c)/3 for v,h,l,c in zip(volumes[-20:],highs[-20:],lows[-20:],closes[-20:]))
+    typical_weighted=turnover/sum(volumes[-20:])
     atr = sum(ranges[:14])/14
     for r in ranges[14:]:
         atr = (13*atr+r)/14
@@ -64,7 +66,7 @@ def technical(rows, stamp):
     avg = sum(closes[-20:])/20
     direction = 1 if last > avg and last > closes[-21] else -1 if last < avg and last < closes[-21] else 0
     volume_ratio = volumes[-1]/(sum(volumes[-21:-1])/20)
-    return dict(as_of=days[-1], atr=atr, sma20=avg, trend=direction, support=support,
+    return dict(as_of=days[-1], atr=atr, typical_volume_weighted_20=typical_weighted, price_volume_divergence=last>closes[-2] and volumes[-1]<volumes[-2], sma20=avg, trend=direction, support=support,
                 resistance=resistance, momentum=100*(last/closes[-11]-1),
                 volume_ratio=volume_ratio, failed_breakout=highs[-1]>resistance>=last,
                 bottom_reversal=lows[-1]<support<last and last>closes[-2] and volume_ratio>1)
@@ -126,6 +128,16 @@ class Research:
                     require(kind_name!='bank' or row[x]<=row[y])
                     ratio=row[x]/row[y]
                     item.update(sector_label=label,sector_pct=100*(1-ratio if kind_name=='holding' else ratio))
+            if 'valuation_ms' in row:
+                valuation=row['valuation_ms']
+                require(type(valuation) is int and 0<=ts-valuation<=7*DAY and number(row.get('market_value')) and row['market_value']>0)
+                cap=row['market_value']
+                item['valuation_ms']=valuation
+                if row['equity']>0:item['price_book']=cap/row['equity']
+                if duration==12:
+                    if row['income']>0:item['price_earnings']=cap/row['income']
+                    if kind_name=='industry' and number(row.get('ebitda')) and row['ebitda']>0:
+                        item['ev_ebitda']=(cap+item['net_debt'])/row['ebitda']
         elif kind == 'custody':
             rows=row['days']
             require(isinstance(rows,list) and 1<=len(rows)<=260)

@@ -1,3 +1,4 @@
+import catalog
 """Private, opt-in paper scenarios only. Never book simulated trades."""
 from decimal import Decimal
 from research import number
@@ -11,14 +12,15 @@ def D(n):
 
 def portfolio(data):
     rows=data['rows']
-    if not isinstance(rows,list) or not 1<=len(rows)<=576:
+    if not isinstance(rows,list) or not 1<=len(rows)<=10000:
         raise ValueError()
     result={}
     cash=data.get('cash',0)
     if not number(cash) or not 0<=cash<=1e12:
         raise ValueError()
     for row in rows:
-        code=row['code']
+        code=row['code'].strip().upper()
+        catalog.active(code)
         if not re.fullmatch('[A-Z0-9]{3,12}',code) or code in result:
             raise ValueError()
         qty=row['lot']
@@ -30,7 +32,7 @@ def portfolio(data):
         if not row['cost']>0:
             raise ValueError()
         result[code]=dict(lot=qty,cost=row['cost'],charges=row['charges'],buy=data['buy'],sell=data['sell'],
-                          budget=cash*.1/len(rows))
+                          cash=cash if data.get('cashKnown') is True and 'cash' in data else None,budget=cash*.1/len(rows))
     return result
 
 
@@ -88,7 +90,7 @@ def calculate(p,q,b,a,t,ctx,now,age,verified,pressure):
         scenarios.append(dict(sell_lots=sold,buy_lots=count,gain_lots=count-sold,
                               extra=float(max(0,delta)),remaining=float(max(0,-delta)),effective_cost=float(new),
                               accounting_cost=float((basis*(qty-sold)/qty+unit*count)/(qty-sold+count)),
-                              advantage=float(savings)))
+                              realized_net=float(proceeds-basis*sold/qty),sale_proceeds=float(proceeds),new_lots=qty-sold+count,advantage=float(savings)))
     if not scenarios or scenarios[0]['extra']>0:
         return wait('Ek nakitsiz net maliyet avantajı yok.')
     return dict(status='İZLE',source=q['source'],timestamp=stamp,expires=min(x['exchange_ts_ms'] for x in (q,b,a))+age,

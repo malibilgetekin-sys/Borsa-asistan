@@ -14,6 +14,11 @@ import push, vault, cost_cycle, opportunity_alerts
 import observability
 from availability import Availability
 import feed
+import catalog
+from bisect import bisect_right
+from operator import itemgetter
+_unsorted=set()
+_stamp=itemgetter("exchange_ts_ms")
 import forinvest
 import watchlist
 import hmac
@@ -76,6 +81,7 @@ def invalidate_stream():
         _books.clear()
         _akde.clear()
         _trades.clear()
+        _unsorted.clear()
         _analysis.previous_books.clear()
         _analysis.anchors.clear()
         for key in list(_research.latest):
@@ -90,15 +96,23 @@ def current_scan():
     with _lock:
         now=int(time.time()*1000)
         for symbol,rows in list(_trades.items()):
-            recent=[t for t in rows if t['exchange_ts_ms']>now-60000]
-            if recent:
-                _trades[symbol]=recent
-            else:
+            if symbol in _unsorted:
+                rows[:]=[t for t in rows if t['exchange_ts_ms']>now-60000]
+            elif rows and rows[0]['exchange_ts_ms']<=now-60000:
+                del rows[:bisect_right(rows,now-60000,key=_stamp)]
+            if not rows:
                 del _trades[symbol]
+                _unsorted.discard(symbol)
         generation=_generation
         quotes=_quotes.copy()
         books=_books.copy()
-        trades={s:tuple(rows) for s,rows in _trades.items()}
+        trades={}
+        for s,rows in _trades.items():
+            if s in _unsorted or len(rows)>=1000 or _analysis.verify is not None:
+                trades[s]=tuple(rows)
+            else:
+                from bisect import bisect_left
+                trades[s]=tuple(rows[bisect_left(rows,now-MAX_AGE_MS,key=_stamp):])
         candidates=_analysis.shortlist(symbols,quotes,books,trades,now,MAX_AGE_MS)
     result=scan(quotes,books,trades,now,MAX_AGE_MS,symbols)
     with _lock:
@@ -163,6 +177,8 @@ def outside_alerts(sample):
     rows=[]
     for item in sample.get('candidates',{}).get('up',[]):
         symbol=item['symbol']
+        try:catalog.active(symbol)
+        except ValueError:continue
         if symbol not in _cost.rows and item.get('status')=='AL':
             rows.append(_analysis.report(symbol,_quotes,_books,_trades,now,MAX_AGE_MS))
     cash=sum(x['budget'] for x in _cost.rows.values())*10
@@ -175,8 +191,14 @@ def outside_alerts(sample):
 def cost_update(symbol,now):
     send=(lambda text:push.Firebase()(text)) if os.getenv("BIST_COST_PUSH")=="1" else None
     if symbol not in _cost.rows:return
+    try:catalog.active(symbol)
+    except ValueError:
+        _cost.latest.pop(symbol,None)
+        _cost.pending.pop(symbol,None)
+        return
     _cost.update(symbol,_analysis,_quotes,_books,_trades,_akde,now,MAX_AGE_MS,_persistent if _persistent and send else send)
     if _persistent:_persistent.remember(symbol,now)
+    if _persistent and send:_persistent.evaluate_alert(symbol,now)
     if _persistent:_persistent.save()
 
 
@@ -358,6 +380,9 @@ def accept_record(record):
                     or schedule.phase(time.time_ns()//1000000,payload.get('symbol')) not in ('OPEN','UNCONFIGURED')
                     or state['session']!='OPEN' or not state['provider_connected']):
                 raise ValidationError("inactive market feed")
+        if path in ("/internal/v1/order-book","/internal/v1/trade","/internal/v1/akde","/internal/v1/depth-parts") and not feed.compare_stream(path.split("/")[-1],payload,os.getenv("BIST_REFERENCE_SOURCE"),time.time_ns()//1000000,MAX_AGE_MS):
+            invalidate_stream()
+            raise ValidationError("reference stream mismatch")
         if path == "/internal/v1/quote":
             value = accept_quote(payload)
         elif path == "/internal/v1/akde":
@@ -409,6 +434,7 @@ def accept_record(record):
             if len(bucket)>=999:
                 cutoff=int(time.time()*1000)-60000
                 bucket[:]=[t for t in bucket if t["exchange_ts_ms"]>cutoff]
+            if bucket and _stamp(value)<_stamp(bucket[-1]):_unsorted.add(value['symbol'])
             bucket.append(value)
             del bucket[:-1000]
             _counters["trades_received"] += 1
@@ -573,6 +599,9 @@ class Handler(BaseHTTPRequestHandler):
         if not self._authorized(CLIENT_TOKEN):
             self._json(401, {"error": "unauthorized"})
             return
+        if self.path=="/v1/catalog":
+            try:return self._json(200,catalog.current())
+            except ValueError:return self._json(503,dict(error=catalog.MISSING))
         match = re.fullmatch(r"/v1/research/([A-Za-z0-9.]{2,20})", self.path)
         if match:
             with _lock:
@@ -645,6 +674,9 @@ class Handler(BaseHTTPRequestHandler):
             return
         match = re.fullmatch(r"/v1/market/([A-Za-z0-9.]{2,20})", self.path)
         if match:
+            try:catalog.active(match.group(1).upper())
+            except ValueError as e:return self._json(422,dict(error=str(e)))
+        if match:
             symbol = match.group(1).upper()
             with _lock:
                 now = int(time.time() * 1000)
@@ -680,6 +712,10 @@ class Handler(BaseHTTPRequestHandler):
                         summary=_persistent.session.get('summary','') if _persistent else ''
                         if _persistent:summary+="\n"+_persistent.recall(data["question"])
                     status,reply=200,explain.answer(data['question'],snapshot,summary,time.time_ns()//1000000)
+                elif self.path=='/v1/cost' and data.get('op')=='alert':
+                    if not _persistent:raise RuntimeError()
+                    with _lock:_persistent.configure_alert(data)
+                    status,reply=200,dict(saved=True,enabled=bool(cost_sender()))
                 elif self.path=='/v1/sync':
                     if not _persistent:raise RuntimeError()
                     with _lock:
@@ -708,7 +744,7 @@ class Handler(BaseHTTPRequestHandler):
                             cost_update(symbol,now)
                         if op!='read':_alerts.active.clear()
                         active={k:v for k,v in _alerts.active.items() if now<v['expires_ms']}
-                        status,reply=200,dict(summary=_persistent.session.get('summary','')+_persistent.performance() if _persistent else '',outside=active,holdings=_cost.rows.copy(),until=_cost.until,rows=_cost.latest.copy(),alerts=os.getenv('BIST_COST_PUSH')=='1')
+                        status,reply=200,dict(summary=_persistent.session.get('summary','')+_persistent.performance()+_persistent.nav_summary() if _persistent else '',outside=active,holdings=_cost.rows.copy(),until=_cost.until,rows=_cost.latest.copy(),alerts=os.getenv('BIST_COST_PUSH')=='1')
             except (KeyError,TypeError,ValueError,OverflowError):
                 return self._json(400,dict(error='invalid'))
             except Exception:
@@ -738,6 +774,14 @@ class Handler(BaseHTTPRequestHandler):
             return
         try:
             payload = self._body()
+            if self.path in ("/internal/v1/quote","/internal/v1/order-book","/internal/v1/trade","/internal/v1/akde","/internal/v1/depth-parts") and isinstance(payload,dict):
+                try:catalog.active(_symbol(payload.get("symbol")))
+                except ValueError as e:return self._json(422,dict(error=str(e)))
+            if self.path=="/internal/v1/depth-parts" and isinstance(payload,list):
+                for part in payload:
+                    if not isinstance(part,dict):return self._json(422,dict(error='invalid'))
+                    try:catalog.active(_symbol(part.get('symbol')))
+                    except ValueError as e:return self._json(422,dict(error=str(e)))
             value=accept_record((self.path,payload))
             if value is None:
                 self._json(404,{"error":"not_found"})
@@ -754,6 +798,7 @@ class Handler(BaseHTTPRequestHandler):
 def main() -> None:
     os.umask(0o077)
     global _persistent
+    if os.getenv("BIST_SHARE_CATALOG"):os.environ["BIST_DYNAMIC_CATALOG"]="verified"
     if os.getenv('BIST_VAULT_DIR'):
         _persistent=continuity.Store(os.environ['BIST_VAULT_DIR'],os.environ['BIST_VAULT_TOKEN'],_cost)
     if not CLIENT_TOKEN or not INGEST_TOKEN:

@@ -46,7 +46,7 @@ public final class Journal {
             for(int i=0;i<a.length();i++)if(code.equals(a.getJSONObject(i).getString("code")))index=i;
             JSONObject row=index<0?new JSONObject().put("code",code).put("price",0).put("quoteStatus","awaiting_quote"):a.getJSONObject(index);
             double old=row.optDouble("lot",0), avg=row.optDouble("cost",0), gross=price*lots;
-            double buy=doc.optDouble("buyFeeRate",0),sell=doc.optDouble("sellFeeRate",0);
+            double buy=doc.optDouble("buyFeeRate",.0009),sell=doc.optDouble("sellFeeRate",.0009);
             double carried=row.optDouble("charges",old*avg*buy);
             double delta,fee;
             switch(kind){

@@ -40,4 +40,48 @@ public final class Capital {
         SyncPolicy.clean(doc);
         return doc;
     }
+    // Every allocation is supplied by the holder's booked statement, never by a ratio guess.
+    public static JSONObject allocations(JSONObject before,String reference,String from,String legs,
+        double fraction,double cashNet,double cashBasis,long time)throws Exception{
+        if(!reference.matches("[A-Za-z0-9._/-]{4,80}")||time<=0||!Numbers.finite(fraction)||fraction<0||fraction>=1||
+            !Numbers.finite(cashNet)||cashNet<0||!Numbers.finite(cashBasis)||cashBasis<0||
+            (fraction==0&&(cashNet!=0||cashBasis!=0))||(fraction>0&&(cashNet==0||cashBasis==0)))
+            throw new IllegalArgumentException();
+        JSONObject doc=new JSONObject(before.toString()),source=null;
+        JSONArray rows=doc.getJSONArray("items"),h=doc.getJSONArray("history"),parts=new JSONArray();
+        String id="action:"+reference+":"+from;
+        for(int i=0;i<h.length();i++)if(id.equals(h.getJSONObject(i).getString("id")))throw new IllegalArgumentException();
+        for(int i=0;i<rows.length();i++)if(from.equals(rows.getJSONObject(i).getString("code"))){
+            source=rows.getJSONObject(i);rows.remove(i);break;
+        }
+        if(source==null)throw new IllegalArgumentException();
+        java.math.BigDecimal prior=java.math.BigDecimal.valueOf(source.getDouble("cost"))
+             .multiply(java.math.BigDecimal.valueOf(source.getLong("lot")))
+             .add(java.math.BigDecimal.valueOf(source.optDouble("charges",0)));
+        java.math.BigDecimal total=java.math.BigDecimal.valueOf(cashBasis);
+        for(String line:legs.trim().split("[\\r\\n]+")){
+            String[] col=line.trim().split("\\s+");
+            if(col.length!=4)throw new IllegalArgumentException();
+            String symbol=col[0].toUpperCase(java.util.Locale.ROOT);
+            long n=Long.parseLong(col[1]);
+            java.math.BigDecimal basis=new java.math.BigDecimal(col[2].replace(',','.'));
+            java.math.BigDecimal charges=new java.math.BigDecimal(col[3].replace(',','.'));
+            if(n<=0||n>1000000000000L||basis.signum()<=0||charges.signum()<0||!symbol.matches("[A-Z][A-Z0-9]{2,11}"))throw new IllegalArgumentException();
+            total=total.add(basis).add(charges);
+            JSONObject leg=new JSONObject().put("code",symbol).put("lot",n).put("cost",basis.doubleValue()/n)
+                .put("charges",charges.doubleValue()).put("price",0).put("quoteStatus","awaiting_quote");
+            rows.put(leg);parts.put(leg);
+        }
+        if(total.subtract(prior).abs().compareTo(new java.math.BigDecimal("0.000001"))>0)throw new IllegalArgumentException();
+        JSONObject event=new JSONObject().put("id",id).put("type","Ekstre dönüşümü").put("time",time)
+            .put("amount",cashNet).put("delta",cashNet).put("previousCode",from).put("parts",parts)
+            .put("fraction",fraction).put("fractionBasis",cashBasis);
+        if(fraction>0){
+            doc.put("cash",doc.getDouble("cash")+cashNet);
+            event.put("net",cashNet-cashBasis);
+        }
+        h.put(event);
+        SyncPolicy.clean(doc);
+        return doc;
+    }
 }

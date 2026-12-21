@@ -10,6 +10,8 @@ from storage import SnapshotStore
 
 class GatewayHTTPTests(unittest.TestCase):
     def setUp(self):
+        from test_catalog import fixture
+        fixture(self)
         self.store = SnapshotStore(':memory:')
         self.patch = patch.multiple(server, CLIENT_TOKEN='client-test', INGEST_TOKEN='ingest-test', _store=self.store, _quotes={}, _books={}, _trades={}, _position_pipeline=None, _counters=dict.fromkeys(server._counters,0))
         self.patch.start()

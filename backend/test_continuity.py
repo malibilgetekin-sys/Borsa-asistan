@@ -7,6 +7,8 @@ import test_accept18
 
 class Persistent(unittest.TestCase):
     def setUp(self):
+        from test_catalog import fixture
+        fixture(self)
         temp=tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.root=temp.name
@@ -40,6 +42,7 @@ class Persistent(unittest.TestCase):
         self.write()
         case=test_accept18.Acceptance()
         case.setUp()
+        self.addCleanup(case.doCleanups)
         case.m=self.m
         scenario=case.tick(100)
         self.assertEqual(scenario['scenarios'][0]['gain_lots'],2)

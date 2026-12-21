@@ -133,6 +133,10 @@ public final class ResearchView {
                 if(f.optJSONArray("sector_missing")!=null && f.getJSONArray("sector_missing").length()>0)b.append("\nSektör ölçütü için veri eksik.");
                 if(f.optBoolean("cash_divergence")) b.append("\nKâra rağmen faaliyet nakit akışı negatif.");
                 if(f.has("growth_pct")) b.append("\nHasılat değişimi %").append(amount(f.getDouble("growth_pct")));
+                if(f.has("valuation_ms"))b.append("\nDeğerleme ").append(date(f.getLong("valuation_ms")));
+                if(f.has("price_book"))b.append("\nPD/DD ").append(amount(f.getDouble("price_book")));
+                if(f.has("price_earnings"))b.append("\nF/K ").append(amount(f.getDouble("price_earnings")));
+                if(f.has("ev_ebitda"))b.append("\nFD/FAVÖK ").append(amount(f.getDouble("ev_ebitda")));
                 if(f.has("net_debt_equity")) b.append("\nNet borç / özkaynak ").append(amount(f.getDouble("net_debt_equity")));
                 if(f.has("margin_gap")) b.append("\nMarj farkı ").append(amount(f.getDouble("margin_gap"))).append(" puan");
                 if(f.has("median_margin")) b.append(" · sektör medyanı %").append(amount(f.getDouble("median_margin")));

@@ -3,6 +3,8 @@ import org.json.*;
 public class ProductionTest {
  public static void main(String[] args)throws Exception{
   JSONObject b=Journal.paste("ABC 100 10").put("schema",2).put("cash",100).put("history",new JSONArray());
+  assert Math.abs(Journal.apply(b,"fee","Alış","AAA",2,5,0,1).getDouble("cash")-89.991)<1e-8;
+  b.put("buyFeeRate",0).put("sellFeeRate",0);
   JSONObject a=Journal.apply(b,"one","Alış","AAA",2,5,0,1);
   JSONObject c=Journal.apply(b,"two","Alış","BBB",1,5,0,2);
   JSONObject combined=SyncPolicy.merge(SyncPolicy.fingerprints(b),a,c);

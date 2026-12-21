@@ -5,6 +5,8 @@ import server,cost_cycle as cc
 
 class Acceptance(unittest.TestCase):
     def setUp(self):
+        from test_catalog import fixture
+        fixture(self)
         self.m=cc.Monitor()
         self.now=time.time_ns()//1000000
         self.data=dict(op='watch',buy=.0009,sell=.0009,cash=50000,rows=[dict(code='ABC',lot=1000,cost=105,charges=94.5)])
@@ -72,6 +74,7 @@ class Acceptance(unittest.TestCase):
     def test_private_http(self):
         h=http.GatewayHTTPTests()
         h.setUp()
+        self.addCleanup(h.doCleanups)
         self.addCleanup(h.tearDown)
         key='x'*40
         with tempfile.TemporaryDirectory() as path,patch.dict(os.environ,BIST_VAULT_TOKEN=key,BIST_VAULT_DIR=path),patch.object(server,'_cost',self.m):

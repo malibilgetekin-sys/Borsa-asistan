@@ -17,6 +17,7 @@ public class AutoSync extends JobService {
     static SharedPreferences prefs(Context c){return c.getSharedPreferences("auto-sync",0);}
     static String status(Context c){return prefs(c).getString("status","Otomatik eşitleme kapalı.");}
     static void disable(Context c){
+        pending=null;
         prefs(c).edit().clear().apply();
         c.getSystemService(JobScheduler.class).cancel(ID);
     }
@@ -49,14 +50,39 @@ public class AutoSync extends JobService {
         Map<String,?> all=p.getAll();
         JSONObject b=new JSONObject().put("schema",2)
             .put("items",new JSONArray(p.getString("items","[]"))).put("history",new JSONArray(p.getString("history","[]")));
-        for(String k:new String[]{"buyFeeRate","sellFeeRate"})if(all.containsKey(k))b.put(k,(double)p.getFloat(k,0));
+        for(String k:new String[]{"buyFeeRate","sellFeeRate"})if(all.containsKey(k)||b.getJSONArray("items").length()>0)b.put(k,(double)p.getFloat(k,.0009f));
         if(all.containsKey("cash"))b.put("cash",Double.parseDouble(p.getString("cash","")));
         return SyncPolicy.clean(b);
     }
     static JSONObject exchange(JSONObject cfg,JSONObject payload)throws Exception{
         return new JSONObject(ScanClient.privateCall(cfg.getString("host"),cfg.getString("token"),"sync",payload.toString()));
     }
-    static void runSync(Context c){
+    static final class Clash {
+        final String localHash,revision,config,description;
+        Clash(String hash,String rev,String sealed,JSONObject left,JSONObject right)throws Exception{
+            localHash=hash;revision=rev;config=sealed;
+            description="Bir sürümü bütün olarak seçin. İki kopya şifreli cihaz yedeğine alınacak.\n\nTelefon\n"
+                 +describe(left)+"\n\nSunucu\n"+describe(right);
+        }
+        static String describe(JSONObject doc)throws Exception{
+            StringBuilder text=new StringBuilder();
+            JSONArray stocks=doc.getJSONArray("items");
+            for(int i=0;i<stocks.length();i++){
+                JSONObject stock=stocks.getJSONObject(i);
+                text.append(stock.getString("code")).append(" · ").append(stock.getLong("lot"))
+                    .append(" lot × ").append(stock.getDouble("cost")).append(" TL\n");
+            }
+            return text+Journal.overview(doc);
+        }
+    }
+    static volatile Clash pending;
+    static void resolve(Context c,Clash shown,boolean local){
+        Context app=c.getApplicationContext();
+        worker.execute(()->runSync(app,shown,local));
+    }
+    static void runSync(Context c){runSync(c,null,false);}
+    private static void runSync(Context c,Clash choice,boolean useLocal){
+
         SharedPreferences state=prefs(c),p=c.getSharedPreferences("portfolio",0);
         String sealed=state.getString("sealed",null);
         if(sealed==null)return;
@@ -75,9 +101,17 @@ public class AutoSync extends JobService {
             boolean empty=local.getJSONArray("items").length()==0&&local.getJSONArray("history").length()==0&&!local.has("cash")&&!local.has("buyFeeRate")&&!local.has("sellFeeRate");
             String mode=SyncPolicy.direction(base,rev,old,hash,empty);
             if(!sealed.equals(state.getString("sealed",null)))return;
+            if(choice!=null&&(choice!=pending||!choice.config.equals(sealed)||!choice.localHash.equals(hash)
+                  ||!choice.revision.equals(rev)||!mode.equals("conflict"))){
+                pending=null;
+                state.edit().putString("status","Kayıtlar değişti. Güncel kopyaları yeniden karşılaştırın.").apply();
+                return;
+            }
+            if(!mode.equals("conflict"))pending=null;
             if(mode.equals("send")&&empty)return;
             String password=cfg.getString("pwd");
             if(mode.equals("send")){
+                if(!ShareCatalog.checkRows(MainActivity.catalog(c),local.getJSONArray("items"),System.currentTimeMillis()).isEmpty())throw new IOException();
                 byte[] enc=BackupBox.process(raw.getBytes("UTF-8"),password.toCharArray(),true);
                 if(enc.length>160000)throw new IOException();
                 JSONObject req=new JSONObject().put("op","store").put("base",base).put("data",encode(enc))
@@ -89,21 +123,29 @@ public class AutoSync extends JobService {
             byte[] bytes=decode(remote.getString("data"));
             if(!SyncPolicy.digest(bytes).equals(rev))throw new IOException();
             JSONObject incoming=SyncPolicy.clean(new JSONObject(new String(BackupBox.process(bytes,password.toCharArray(),false),"UTF-8")));
+            if(!ShareCatalog.checkRows(MainActivity.catalog(c),incoming.getJSONArray("items"),System.currentTimeMillis()).isEmpty())throw new IOException();
             if(mode.equals("conflict")&&!raw.equals(incoming.toString())){
                 JSONObject merged;
-                try{
+                if(choice!=null){
+                    DeviceVault.protect(c,raw);
+                    DeviceVault.protect(c,incoming.toString());
+                    merged=useLocal?local:incoming;
+                }else try{
                     merged=SyncPolicy.merge(new JSONObject(p.getString(scope+"groups","{}")),local,incoming);
                 }catch(Exception conflict){
+                    if(sealed.equals(state.getString("sealed",null)))pending=new Clash(hash,rev,sealed,local,incoming);
                     state.edit().putString("status","Çakışma. İki sürüm korundu, otomatik yazma durdu.").apply();
                     return;
                 }
                 if(!raw.equals(book(p).toString())||!sealed.equals(state.getString("sealed",null)))return;
+                if(!ShareCatalog.checkRows(MainActivity.catalog(c),merged.getJSONArray("items"),System.currentTimeMillis()).isEmpty())throw new IOException();
                 byte[] blob=BackupBox.process(merged.toString().getBytes("UTF-8"),password.toCharArray(),true);
                 if(blob.length>160000)throw new IOException();
                 JSONObject result=exchange(cfg,new JSONObject().put("op","store").put("base",rev)
                     .put("data",encode(blob)).put("watch",Companion.request(merged,cfg.getInt("ticks"))));
                 rev=result.getString("revision");
                 if(!SyncPolicy.digest(blob).equals(rev))throw new IOException();
+                pending=null;
                 incoming=merged;
                 mode="receive";
             }

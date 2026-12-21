@@ -13,6 +13,12 @@ with tempfile.TemporaryDirectory() as temp:
     token=secrets.token_hex(32)
     env=dict(PORT=str(port),HOST='127.0.0.1',CLIENT_API_TOKEN=secrets.token_hex(32),INGEST_API_TOKEN=secrets.token_hex(32),
              BIST_VAULT_TOKEN=token,BIST_VAULT_DIR=str(directory),BIST_SYMBOLS='ABC',BIST_EXPECTED_COUNT='1',SCAN_INTERVAL_SECONDS='1')
+    import hashlib
+    master=root/'test-catalog.json'
+    now=int(time.time()*1000)
+    master.write_text(json.dumps(dict(source='https://www.borsaistanbul.com/synthetic-test-only',as_of_ms=now-1,
+        expires_ms=now+3600000,complete=True,count=1,shares=[dict(code='ABC',isin='TR0000000001',name='Synthetic ABC',state='ACTIVE')])))
+    env.update(BIST_SHARE_CATALOG=str(master),BIST_SHARE_SHA256=hashlib.sha256(master.read_bytes()).hexdigest())
     def call(route,payload):
         conn=http.client.HTTPConnection('127.0.0.1',port,timeout=3)
         try:

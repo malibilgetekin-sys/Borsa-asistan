@@ -32,6 +32,10 @@ class Store:
         self.seen={}
         self.session={}
         self.memory={}
+        self.nav=[]
+        self.thresholds={}
+        self.pending_archive=[]
+        self.db.execute("CREATE TABLE IF NOT EXISTS decisions(id INTEGER PRIMARY KEY,body BLOB NOT NULL)")
         self.outside={}
         self.previous=None
         row=self.db.execute('SELECT body FROM snapshots ORDER BY id DESC LIMIT 1').fetchone()
@@ -57,8 +61,80 @@ class Store:
         self.seen=state['seen']
         self.session=state['session']
         self.memory=state.get('memory',{})
+        self.nav=state.get('nav',[])
+        self.thresholds=state.get('thresholds',{})
         # Do not restore market evidence. Require a new verified quote before delivery.
         m.latest.clear()
+    def configure_alert(self,data):
+        import catalog,math
+        symbol=data['symbol'].strip().upper()
+        side=data['direction']
+        key='user:'+symbol
+        if side=='clear':
+            self.thresholds.pop(symbol,None)
+        else:
+            catalog.active(symbol)
+            level=data['level']
+            if symbol not in self.monitor.rows or side not in ('above','below') or type(level) not in (float,int) or not math.isfinite(level) or not 0<level<=1e10:
+                raise ValueError()
+            self.thresholds[symbol]=dict(side=side,price=level)
+        self.queue.pop(key,None)
+        self.seen.pop(key,None)
+        self.save()
+
+    def evaluate_alert(self,symbol,now):
+        rule=self.thresholds.get(symbol)
+        item=self.monitor.latest.get(symbol,{})
+        if not rule or not item.get('risk') or not item.get('timestamp',now+1)<=now<item.get('expires',0):return
+        price=item['price']
+        key='user:'+symbol
+        above=rule['side']=='above'
+        if not (price>=rule['price'] if above else price<=rule['price']):
+            self.queue.pop(key,None)
+            rule['sent']=False
+            return
+        if rule.get('sent'):return
+        instant=datetime.fromtimestamp(item['timestamp']/1000,ZoneInfo('Europe/Istanbul'))
+        label='üzerinde' if above else 'altında'
+        self.enqueue(key,f"{symbol} {price} TL · {rule['price']} TL eşiğinde veya {label}. "
+                      f"{instant:%H:%M:%S} TSİ · Fiyat değişebilir.",item['expires'],now,1,symbol,item['status'])
+
+    def archive_value(self,now):
+        # Only the latest fully verified intraday observation for each Istanbul date.
+        import catalog
+        rows=self.monitor.rows
+        if not rows:return
+        cash=next(iter(rows.values())).get('cash')
+        if cash is None:return
+        nav=cash
+        sources=set()
+        earliest=now
+        for symbol,pos in rows.items():
+            item=self.monitor.latest.get(symbol,{})
+            if not (item.get('risk') and item.get('timestamp',now+1)<=now<item.get('expires',0)
+                    and item.get('price',0)>0 and item.get('source') and pos.get('cash')==cash):return
+            try:catalog.active(symbol)
+            except ValueError:return
+            sources.add(item['source'])
+            earliest=min(earliest,item['timestamp'])
+            nav+=item['price']*pos['lot']
+        if len(sources)!=1 or now-earliest>3000:return
+        day=datetime.fromtimestamp(now/1000,ZoneInfo('Europe/Istanbul')).date().isoformat()
+        if self.nav and self.nav[-1]['day']==day:
+            if now<=self.nav[-1]['time']+60000:return
+            self.nav.pop()
+        self.nav.append(dict(day=day,time=now,earliest=earliest,nav=round(nav,2),source=sources.pop()))
+        self.nav=self.nav[-3650:]
+
+    def nav_summary(self):
+        if not self.nav:return ''
+        sample=self.nav[-30:]
+        values=[e['nav'] for e in sample]
+        lo,hi=min(values),max(values)
+        graph=''.join('▁▂▃▄▅▆▇█'[round(7*(v-lo)/(hi-lo)) if hi>lo else 3] for v in values)
+        stamp=datetime.fromtimestamp(sample[-1]['time']/1000,ZoneInfo('Europe/Istanbul'))
+        return f"\nSon ortak gözlem {stamp:%d.%m.%Y %H:%M} TSİ · {values[-1]:.2f} TL · {sample[-1]['source']}\n{graph} · nakit dahil, kapanış garantisi yok"
+
     def remember(self,symbol,now):
         item=self.monitor.latest.get(symbol,{})
         if not item.get('risk') or not item.get('timestamp',now+1)<=now<item.get('expires',0):return
@@ -69,13 +145,17 @@ class Store:
         changed=not history or (history[-1]['state'],history[-1]['stop'])!=(item['status'],item['risk'].get('stop'))
         for row in history:
             age=item['timestamp']-row['time']
+            for minutes in (15,60,1440):
+                field="change_"+str(minutes)
+                if field not in row and minutes*60000<=age<(minutes+1)*60000 and row["source"]==item["source"]:
+                    row[field]=round(100*(price/row["price"]-1),3)
             if 'change' not in row and 300000<=age<=360000 and row['source']==item['source']:
                 row['change']=round(100*(price/row['price']-1),3)
                 row['observed']=item['timestamp']
         if changed:
             history.append(dict(time=item['timestamp'],state=item['status'],price=price,
-                                reason=item.get('reason','')[:200],stop=item['risk'].get('stop'),source=item['source']))
-            del history[:-256]
+                                reason=item.get('reason','')[:200],stop=item['risk'].get('stop'),source=item['source'],target=item['risk'].get('target'),scenarios=item.get('scenarios',[]),expires=item['expires']))
+            if len(history)>1024:self.pending_archive.append(history.pop(0) | {"symbol":symbol})
 
     def performance(self):
         # Directional evidence only, no simulated fills. Exclude neutral states.
@@ -105,15 +185,18 @@ class Store:
     def save(self,book=None):
         m=self.monitor
         raw=json.dumps(dict(rows=m.rows,stops=m.stops,pending=m.pending,ticks=m.ticks,
-                            sent=list(m.sent.items()),queue=self.queue,seen=self.seen,session=self.session,memory=self.memory),
+                            sent=list(m.sent.items()),queue=self.queue,seen=self.seen,session=self.session,memory=self.memory,nav=self.nav,thresholds=self.thresholds),
                        allow_nan=False,separators=(',',':')).encode()
         if self.previous==raw and book is None:return
         with self.db:
+            for decision in self.pending_archive:
+                self.db.execute("INSERT INTO decisions(body) VALUES(?)",(self.seal(json.dumps(decision,allow_nan=False).encode()),))
             self.db.execute('INSERT INTO snapshots(body) VALUES(?)',(self.seal(raw),))
             self.db.execute('DELETE FROM snapshots WHERE id < (SELECT MAX(id)-4 FROM snapshots)')
             if book is not None:
                 self.db.execute('INSERT INTO revisions(body) VALUES(?)',(self.seal(json.dumps(book).encode()),))
                 self.db.execute('DELETE FROM revisions WHERE id < (SELECT MAX(id)-9 FROM revisions)')
+        self.pending_archive.clear()
         self.previous=raw
         if book is not None:self.book=book
 
@@ -205,6 +288,7 @@ class Store:
         job=self.queue.get(key)
         if not job:return
         if success:
+            if key.startswith("user:") and key[5:] in self.thresholds:self.thresholds[key[5:]]["sent"]=True
             self.seen[key]=max(job['expires'],now+600000)
             del self.queue[key]
         else:
@@ -248,6 +332,7 @@ def worker(stop,store,lock,send,state):
         try:
             with lock:
                 now=time.time_ns()//1000000
+                store.archive_value(now)
                 store.phase(state(now),now,send is not None)
                 task=store.take(now) if send else None
             if not task:continue

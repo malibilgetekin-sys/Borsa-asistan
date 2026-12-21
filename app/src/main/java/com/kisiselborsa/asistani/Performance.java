@@ -21,7 +21,7 @@ public final class Performance {
                     capital+=flow*((double)(t+duration-now)/duration);
                     profit-=flow;
                     break;
-                case "Bedelli":case "Bedelsiz":case "Bölünme":case "Birleşme":case "Kod değişimi":case "Alış":case "Satış":case "Temettü":case "Ekstre değeri":break;
+                case "Ekstre dönüşümü":case "Bedelli":case "Bedelsiz":case "Bölünme":case "Birleşme":case "Kod değişimi":case "Alış":case "Satış":case "Temettü":case "Ekstre değeri":break;
                 default:throw new IllegalArgumentException();
             }
         }
@@ -30,18 +30,20 @@ public final class Performance {
     }
     public static String report(JSONObject doc)throws JSONException{
         JSONArray events=doc.getJSONArray("history");
-        double fees=0,div=0,sales=0;
+        double fees=0,div=0,sales=0,rights=0;
         int end=-1;
         for(int i=0;i<events.length();i++){
             JSONObject e=events.getJSONObject(i);
             fees+=e.optDouble("charges",0);
             switch(e.getString("type")){
                 case "Ekstre değeri":end=i;break;
+                case "Ekstre dönüşümü":rights+=e.optDouble("net",0);break;
                 case "Satış":sales+=e.getDouble("net");break;
                 case "Temettü":div+=e.getDouble("net");break;
             }
         }
         String out=String.format(Locale.US,"Kayıtlı hareketler · TL\nSatış neti %+.2f · Temettü neti %.2f\nKomisyon, vergi ve gider %.2f\n",sales,div,fees);
+        out+=String.format(Locale.US,"Kesir neti %+.2f TL\n",rights);
         if(end<0)return out+"Getiri için nakit dahil toplam ekstre değerlerini kaydedin.";
         Calendar date=Calendar.getInstance(TimeZone.getTimeZone("Europe/Istanbul"));
         date.setTimeInMillis(events.getJSONObject(end).getLong("time"));

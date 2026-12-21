@@ -13,17 +13,23 @@ def answer(question,monitor,summary,now):
     if not isinstance(question,str) or not 1<=len(question.strip())<=320:raise ValueError()
     facts=[]
     if summary:facts.append((summary,None))
+    if monitor.rows:
+        cash=next(iter(monitor.rows.values())).get("cash")
+        if cash is not None:facts.append((f"Kayıtlı nakit {cash:.2f} TL",None))
     for code,p in monitor.rows.items():
         live=monitor.latest.get(code,{})
         facts.append((f"{code} · {p['lot']} lot · kayıtlı birim maliyet {p['cost']} TL",None))
         if live.get('expires',0)>now and live.get('timestamp',now+1)<=now:
             risk=live.get('risk',{})
+            for plan in live.get("scenarios",[])[:2]:
+                facts.append((f"{code} · Koşullu senaryo {plan.get('sell_lots')} lot satış ve {plan.get('buy_lots')} lot geri alım. Net avantaj {plan.get('advantage')} TL. Gerçekleşmiş işlem değildir.",live["expires"]))
             facts.append((f"{code} · {live['status']} · {live['reason']} Stop {risk.get('stop','–')} · hedef {risk.get('target','–')}",live['expires']))
         else:
             facts.append((code+' · Yeni doğrulanmış veri bekleniyor.',None))
     facts.sort(key=lambda f:f[0].split(' ')[0] not in question.upper())
     facts=facts[:32]
     model=os.getenv('BIST_LOCAL_OLLAMA','')
+    if re.search(r"qwen3.*0[.]6b",model,re.I):model=""
     fallback=dict(model=False,text='Yerel model kullanılamıyor. Kural özeti\n'+'\n'.join(x[0] for x in facts[:6] if x[1] is None))
     if not facts or not re.fullmatch('[a-zA-Z0-9._:-]{1,80}',model) or 'cloud' in model.lower() or not slot.acquire(False):
         return fallback

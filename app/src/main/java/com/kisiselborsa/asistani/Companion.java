@@ -12,7 +12,7 @@ public final class Companion {
             rows.put(new JSONObject().put("code",h.getString("code")).put("lot",lots).put("cost",cost)
                 .put("charges",h.optDouble("charges",lots*cost*buy)));
         }
-        return new JSONObject().put("op","watch").put("rows",rows).put("cash",Math.max(0,book.optDouble("cash",0)))
+        return new JSONObject().put("op","watch").put("cashKnown",book.has("cash")).put("rows",rows).put("cash",Math.max(0,book.optDouble("cash",0)))
             .put("buy",buy).put("sell",sell).put("ticks",ticks);
     }
     public static boolean matches(JSONObject book,JSONObject holdings)throws JSONException{

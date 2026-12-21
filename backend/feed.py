@@ -8,6 +8,11 @@ from pathlib import Path
 
 def universe(now):
     """Reload an atomically replaced, dated symbol export on each scan."""
+    if os.getenv("BIST_SHARE_CATALOG") and os.getenv("BIST_DYNAMIC_CATALOG")=="verified":
+        import catalog
+        symbols=sorted(k for k,v in catalog.current()["shares"].items() if v["state"]=="ACTIVE")
+        if not symbols:raise ValueError("no active shares")
+        return symbols,"verified_catalog"
     path=os.getenv('BIST_UNIVERSE_FILE')
     if not path:
         symbols=[s.strip().upper() for s in os.getenv('BIST_SYMBOLS','').split(',') if s.strip()]
@@ -90,3 +95,25 @@ def corroborate(primary,secondary,source,now,age):
     return (abs(primary['exchange_ts_ms']-secondary['exchange_ts_ms'])<=500
             and all(primary.get(k) is not None and primary[k]==secondary.get(k)
                     for k in ('last','volume','bid','ask')))
+
+
+def compare_stream(kind,payload,source,now,age):
+    """Strict comparisons only when both adapters use the same normalized units."""
+    if not source:return True
+    fields={'order-book':('bids','asks'),'trade':('price','quantity','execution_id','aggressor_side'),
+            'akde':('entries',)}
+    if kind not in fields or not isinstance(payload,dict):return False
+    ref=payload.get('reference')
+    if not isinstance(ref,dict) or ref.get('source')!=source or payload.get('source')==source:return False
+    for row in (payload,ref):
+        stamp=row.get('exchange_ts_ms')
+        if row.get('status')!='LIVE' or type(stamp)!=int or not 0<=now-stamp<=age:return False
+    if abs(payload['exchange_ts_ms']-ref['exchange_ts_ms'])>500:return False
+    for key in ('symbol',)+fields[kind]:
+        if key not in payload or key not in ref:return False
+        left,right=payload[key],ref[key]
+        if key=='entries':
+            if not isinstance(left,list) or not isinstance(right,list):return False
+            left,right=sorted(left,key=str),sorted(right,key=str)
+        if json.dumps(left,sort_keys=True)!=json.dumps(right,sort_keys=True):return False
+    return True
