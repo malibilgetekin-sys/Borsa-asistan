@@ -1,0 +1,120 @@
+package com.kisiselborsa.asistani;
+
+import android.app.job.*;
+import android.content.*;
+import android.os.*;
+import android.util.Base64;
+import javax.crypto.*;
+import javax.crypto.spec.GCMParameterSpec;
+import java.util.*;
+import java.util.concurrent.*;
+import org.json.*;
+import java.io.IOException;
+
+public class AutoSync extends JobService {
+    private static final int ID=19001;
+    private static final ExecutorService worker=Executors.newSingleThreadExecutor();
+    static SharedPreferences prefs(Context c){return c.getSharedPreferences("auto-sync",0);}
+    static String status(Context c){return prefs(c).getString("status","Otomatik eşitleme kapalı.");}
+    static void disable(Context c){
+        prefs(c).edit().clear().apply();
+        c.getSystemService(JobScheduler.class).cancel(ID);
+    }
+    static void enable(Context c,String url,String token,String password,int ticks)throws Exception{
+        ScanClient.endpoint(url);
+        if(token.length()<32||password.length()<12||password.equals(token)||Build.VERSION.SDK_INT<26)throw new IOException();
+        JSONObject data=new JSONObject().put("host",url).put("token",token).put("pwd",password).put("ticks",ticks);
+        Cipher cipher=Cipher.getInstance("AES/GCM/NoPadding");
+        cipher.init(Cipher.ENCRYPT_MODE,DeviceVault.key(true));
+        cipher.updateAAD("sync-v1".getBytes("UTF-8"));
+        String sealed=encode(cipher.getIV())+"."+encode(cipher.doFinal(data.toString().getBytes("UTF-8")));
+        JobInfo job=new JobInfo.Builder(ID,new ComponentName(c,AutoSync.class)).setPersisted(true)
+            .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY).setPeriodic(900000L).build();
+        if(c.getSystemService(JobScheduler.class).schedule(job)!=JobScheduler.RESULT_SUCCESS)throw new IOException();
+        prefs(c).edit().putString("sealed",sealed).putString("status","İlk denetim bekleniyor.").apply();
+        request(c);
+    }
+    static String encode(byte[] x){return Base64.encodeToString(x,Base64.NO_WRAP);}
+    static byte[] decode(String x){return Base64.decode(x,Base64.NO_WRAP);}
+    static void request(Context c){
+        Context app=c.getApplicationContext();
+        if(prefs(app).contains("sealed"))worker.execute(()->runSync(app));
+    }
+    @Override public boolean onStartJob(JobParameters p){
+        worker.execute(()->{runSync(this);jobFinished(p,false);});
+        return true;
+    }
+    @Override public boolean onStopJob(JobParameters p){return true;}
+    static JSONObject book(SharedPreferences p)throws Exception{
+        Map<String,?> all=p.getAll();
+        JSONObject b=new JSONObject().put("schema",2)
+            .put("items",new JSONArray(p.getString("items","[]"))).put("history",new JSONArray(p.getString("history","[]")));
+        for(String k:new String[]{"buyFeeRate","sellFeeRate"})if(all.containsKey(k))b.put(k,(double)p.getFloat(k,0));
+        if(all.containsKey("cash"))b.put("cash",Double.parseDouble(p.getString("cash","")));
+        return SyncPolicy.clean(b);
+    }
+    static JSONObject exchange(JSONObject cfg,JSONObject payload)throws Exception{
+        return new JSONObject(ScanClient.privateCall(cfg.getString("host"),cfg.getString("token"),"sync",payload.toString()));
+    }
+    static void runSync(Context c){
+        SharedPreferences state=prefs(c),p=c.getSharedPreferences("portfolio",0);
+        String sealed=state.getString("sealed",null);
+        if(sealed==null)return;
+        try{
+            String[] parts=sealed.split("[.]");
+            Cipher cipher=Cipher.getInstance("AES/GCM/NoPadding");
+            cipher.init(Cipher.DECRYPT_MODE,DeviceVault.key(false),new GCMParameterSpec(128,decode(parts[0])));
+            cipher.updateAAD("sync-v1".getBytes("UTF-8"));
+            JSONObject cfg=new JSONObject(new String(cipher.doFinal(decode(parts[1])),"UTF-8"));
+            String scope="sync:"+SyncPolicy.digest(cfg.getString("host").getBytes("UTF-8"));
+            String base=p.getString(scope,""),old=p.getString(scope+"hash","");
+            JSONObject local=book(p);
+            String raw=local.toString(),hash=SyncPolicy.digest(raw.getBytes("UTF-8"));
+            JSONObject remote=exchange(cfg,new JSONObject().put("op","read"));
+            String rev=remote.getString("revision");
+            boolean empty=local.getJSONArray("items").length()==0&&local.getJSONArray("history").length()==0&&!local.has("cash")&&!local.has("buyFeeRate")&&!local.has("sellFeeRate");
+            String mode=SyncPolicy.direction(base,rev,old,hash,empty);
+            if(!sealed.equals(state.getString("sealed",null)))return;
+            if(mode.equals("send")&&empty)return;
+            String password=cfg.getString("pwd");
+            if(mode.equals("send")){
+                byte[] enc=BackupBox.process(raw.getBytes("UTF-8"),password.toCharArray(),true);
+                if(enc.length>160000)throw new IOException();
+                JSONObject req=new JSONObject().put("op","store").put("base",base).put("data",encode(enc))
+                    .put("watch",Companion.request(local,cfg.getInt("ticks")));
+                remote=exchange(cfg,req);rev=remote.getString("revision");
+                if(!SyncPolicy.digest(enc).equals(rev))throw new IOException();
+            }
+            if(mode.equals("same")){state.edit().putString("status","Eşit · "+new Date()).apply();return;}
+            byte[] bytes=decode(remote.getString("data"));
+            if(!SyncPolicy.digest(bytes).equals(rev))throw new IOException();
+            JSONObject incoming=SyncPolicy.clean(new JSONObject(new String(BackupBox.process(bytes,password.toCharArray(),false),"UTF-8")));
+            String next=incoming.toString();
+            if(!raw.equals(next)&&!mode.equals("receive")){
+                state.edit().putString("status","Çakışma. İki sürüm korundu, otomatik yazma durdu.").apply();return;
+            }
+            final String revision=rev,checksum=SyncPolicy.digest(next.getBytes("UTF-8"));
+            if(!empty&&!next.equals(raw))DeviceVault.protect(c,raw);
+            FutureTask<Void> commit=new FutureTask<>(()->{
+                if(!sealed.equals(state.getString("sealed",null)))return null;
+                if(!raw.equals(book(p).toString()))throw new IOException();
+                SharedPreferences.Editor e=p.edit().putString(scope,revision).putString(scope+"hash",checksum);
+                if(!next.equals(raw)){
+
+                    e.putString("items",incoming.getJSONArray("items").toString()).putString("history",incoming.getJSONArray("history").toString());
+                    for(String k:new String[]{"buyFeeRate","sellFeeRate"})e.putFloat(k,(float)incoming.getDouble(k));
+                    if(incoming.has("cash"))e.putString("cash",Double.toString(incoming.getDouble("cash")));else e.remove("cash");
+                }
+                if(!next.equals(raw))e.putLong("remoteChange",System.currentTimeMillis());
+                if(!e.commit())throw new IOException();
+                if(!next.equals(raw))DeviceVault.schedule(c,next);
+                state.edit().putString("status","Eşitlendi · "+new Date()).apply();
+                return null;
+            });
+            new Handler(Looper.getMainLooper()).post(commit);
+            commit.get();
+        }catch(Exception e){
+            if(sealed.equals(state.getString("sealed",null)))state.edit().putString("status","Eşitleme bekliyor. Bağlantı, kasa anahtarı, parola ve komisyonları kontrol edin.").apply();
+        }
+    }
+}

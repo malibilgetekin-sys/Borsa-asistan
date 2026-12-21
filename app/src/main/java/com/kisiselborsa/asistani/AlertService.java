@@ -13,6 +13,7 @@ public class AlertService extends FirebaseMessagingService {
         String previous=getSharedPreferences("push",MODE_PRIVATE).getString("registered",null);
         if(previous!=null && !previous.equals(token)){
             getSharedPreferences("push",MODE_PRIVATE).edit().putBoolean("renew",true).apply();
+            if(getSharedPreferences("push",0).contains("renewKey")){TokenRenewal.request(this);return;}
             show("Bildirimler için sunucuyla yeniden eşleştirin.",null);
         }
     }

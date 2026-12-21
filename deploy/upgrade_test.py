@@ -10,6 +10,11 @@ import upgrade as u
 
 
 class Update(unittest.TestCase):
+    def unprivileged_run(self,cmd,stdout,check,timeout,**kw):
+        self.assertEqual(kw['user'],os.getuid())
+        process=subprocess.Popen(cmd,stdout=stdout)
+        self.assertEqual(process.wait(timeout),0)
+
     def test_vault(self):
         import pwd,io
         from unittest.mock import MagicMock
@@ -24,6 +29,17 @@ class Update(unittest.TestCase):
         env=self.base/'private'/'vault.env'
         self.assertEqual(env.stat().st_mode&0o077,0)
         self.assertEqual((self.base/'portfolio-vault').stat().st_mode&0o077,0)
+        import sqlite3,hashlib
+        path=self.base/'portfolio-vault'/'watch.sqlite'
+        db=sqlite3.connect(path)
+        db.execute("create table sample(n)")
+        db.execute("insert into sample values(19)")
+        db.commit()
+        with patch.object(u.subprocess,'run',side_effect=self.unprivileged_run):
+            backup=u.checkpoint_vault(self.base,acct)
+        self.assertIn(hashlib.sha256((backup/'watch.sqlite').read_bytes()).hexdigest(),(backup/'SHA256SUMS').read_text())
+        self.assertEqual(sqlite3.connect(backup/'watch.sqlite').execute('select n from sample').fetchone(),(19,))
+        db.close()
         env.chmod(0o644)
         with self.assertRaises(RuntimeError):
             u.enable_vault(self.base,acct)

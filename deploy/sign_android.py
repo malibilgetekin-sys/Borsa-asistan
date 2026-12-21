@@ -32,7 +32,7 @@ def build(source, output):
             raise ValueError()
         content=candidate.read_bytes()
         output.mkdir(parents=True,exist_ok=False)
-        target=output/'BIST-Asistan-1.8.apk'
+        target=output/'BIST-Asistan-1.9.apk'
         target.write_bytes(content)
         (output/'certificate.txt').write_text(f'com.kisiselborsa.asistani\n{code}\n{signer}\n')
         (output/'SHA256SUMS').write_text(hashlib.sha256(content).hexdigest()+'  '+target.name+'\n')

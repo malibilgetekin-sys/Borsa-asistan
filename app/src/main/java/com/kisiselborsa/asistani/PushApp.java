@@ -30,7 +30,8 @@ public class PushApp extends Application {
         if(FirebaseApp.getApps(this).isEmpty()) FirebaseApp.initializeApp(this,opts);
         else if(!opts.equals(FirebaseApp.getInstance().getOptions())) throw new IllegalStateException();
     }
-    synchronized void pair(String host,String secret) throws Exception {
+    synchronized void pair(String host,String secret,boolean renew) throws Exception {
+        String sealed=renew?TokenRenewal.seal(host,secret):null;
         JSONObject c=new JSONObject(ScanClient.pair(host,secret,"config","{}"));
         if(c.has("package") && !getPackageName().equals(c.getString("package")))throw new IllegalStateException();
         init(c);
@@ -38,6 +39,6 @@ public class PushApp extends Application {
         String body=new JSONObject().put("package",getPackageName()).put("project",c.getString("project")).put("token",token).toString();
         if(!new JSONObject(ScanClient.pair(host,secret,"register",body)).getBoolean("registered"))
             throw new IllegalStateException();
-        prefs.edit().putString("options",c.toString()).putString("registered",token).remove("renew").apply();
+        prefs.edit().putString("renewKey",sealed).putString("options",c.toString()).putString("registered",token).remove("renew").apply();
     }
 }

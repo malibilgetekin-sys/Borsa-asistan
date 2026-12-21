@@ -129,6 +129,7 @@ public final class ResearchView {
                     .append("\nSerbest nakit (TL) ").append(amount(f.getDouble("free_cash")))
                     .append("\nNet marj %").append(amount(f.getDouble("margin")));
                 if(f.has("sector_pct"))b.append("\n").append(f.getString("sector_label")).append(" %").append(amount(f.getDouble("sector_pct")));
+                if(f.has("sector_median"))b.append(" · sektör medyanı %").append(amount(f.getDouble("sector_median"))).append(" · fark ").append(amount(f.getDouble("sector_gap"))).append(" puan");
                 if(f.optJSONArray("sector_missing")!=null && f.getJSONArray("sector_missing").length()>0)b.append("\nSektör ölçütü için veri eksik.");
                 if(f.optBoolean("cash_divergence")) b.append("\nKâra rağmen faaliyet nakit akışı negatif.");
                 if(f.has("growth_pct")) b.append("\nHasılat değişimi %").append(amount(f.getDouble("growth_pct")));

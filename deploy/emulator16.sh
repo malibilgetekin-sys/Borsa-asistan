@@ -51,8 +51,9 @@ sleep 6
 python3 deploy/seed_upgrade.py seed
 adb shell am force-stop com.kisiselborsa.asistani.migration
 adb install -r distribution/BIST-Asistan-1.8.apk
+adb install -r distribution/BIST-Asistan-1.9.apk
 adb shell am start -W -n "$component"
 sleep 3
 adb shell pidof com.kisiselborsa.asistani.migration
 python3 deploy/seed_upgrade.py upgrade
-echo 'PASS API 36 install 1.7, insert 123 lots, upgrade 1.8 and verify 123 lots'
+echo 'PASS API 36 install 1.7, insert 123 lots, upgrade 1.8 then 1.9 and verify 123 lots'

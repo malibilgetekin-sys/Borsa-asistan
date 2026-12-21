@@ -73,3 +73,13 @@ class Firebase:
                 raise RuntimeError('FCM did not acknowledge')
         finally:
             conn.close()
+
+
+def renew(data):
+    import hmac
+    if not isinstance(data,dict) or not token_ok(data.get('previous')) or not token_ok(data.get('token')):
+        raise ValueError('missing previous registration')
+    current=Path(os.environ['FCM_DEVICE_FILE']).read_text().strip()
+    if not (hmac.compare_digest(current,data['previous']) or hmac.compare_digest(current,data['token'])):
+        raise ValueError('pairing changed')
+    register(data)

@@ -9,13 +9,13 @@ android {
         targetSdk 35
         if (project.findProperty('bistMigration') == 'true') {
             applicationIdSuffix '.migration'
-            resValue 'string', 'app_label', 'BIST Intelligence 1.8'
+            resValue 'string', 'app_label', 'BIST Intelligence 1.9'
             versionNameSuffix '-migration'
         } else {
             resValue 'string', 'app_label', 'Borsa Asistanı'
         }
-        versionCode 12
-        versionName '1.8'
+        versionCode 13
+        versionName '1.9'
     }
 }
 

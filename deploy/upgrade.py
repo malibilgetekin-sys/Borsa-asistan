@@ -235,6 +235,39 @@ def activate(drop, config, tag, port, timeout=35, worker=None):
     print('Sembol taraması, ağ geçidi ve servis kontrolleri başarılı.', tag)
 
 
+def checkpoint_vault(root,account):
+    # Never open service-owned SQLite files as root. Write each snapshot to a
+    # root-owned, private destination through an inherited descriptor.
+    source=root/'portfolio-vault'
+    require(source.is_dir() and not source.is_symlink() and source.stat().st_uid==account.pw_uid,'Kasa mülkiyeti geçersiz')
+    folder=Path(tempfile.mkdtemp(prefix='before-',dir=root/'private'))
+    script="""import pathlib,sqlite3,sys,tempfile,os,shutil
+p=pathlib.Path(sys.argv[1])
+if p.is_symlink() or not p.is_file():raise ValueError()
+with tempfile.TemporaryDirectory() as tmp:
+    dst=pathlib.Path(tmp)/'copy'
+    src=sqlite3.connect(p.as_uri()+'?mode=ro',uri=True)
+    db=sqlite3.connect(dst)
+    src.backup(db)
+    if db.execute('PRAGMA integrity_check').fetchone()!=('ok',):raise ValueError()
+    db.close()
+    src.close()
+    with dst.open('rb') as f:shutil.copyfileobj(f,sys.stdout.buffer)
+"""
+    manifest=''
+    for name in ('copies.sqlite','watch.sqlite'):
+        db=source/name
+        if not db.exists():continue
+        dest=folder/name
+        with dest.open('xb') as out:
+            subprocess.run(['/usr/bin/python3','-I','-B','-c',script,str(db)],user=account.pw_uid,
+                           group=account.pw_gid,extra_groups=[],stdout=out,check=True,timeout=90)
+            os.fsync(out.fileno())
+        manifest+=hashlib.sha256(dest.read_bytes()).hexdigest()+'  '+name+'\n'
+    atomic(folder/'SHA256SUMS',manifest.encode())
+    return folder
+
+
 def enable_vault(root,account):
     """Optional activation, outside the release tree. Never copy the phone key into the zip."""
     import getpass
@@ -280,6 +313,8 @@ def main():
         wanted=hashlib.sha256((Path(__file__).resolve().parent/'SHA256SUMS').read_bytes()).hexdigest()
         current=probe(port)
         use_vault='--vault' in sys.argv or (DROP.exists() and b'/private/vault.env' in DROP.read_bytes())
+        if use_vault:
+            subprocess.run(['/usr/bin/python3','-I','-B','-c','from cryptography.hazmat.primitives.ciphers.aead import AESGCM'],check=True,timeout=10)
         vault_config=enable_vault(ROOT,account) if use_vault else b''
         if current.get('release')==wanted and current.get('scan_ok') and (not use_vault or vault_config in DROP.read_bytes()):
             inspect_units()
@@ -288,6 +323,7 @@ def main():
             system('is-active','--quiet',unit[1].decode())
             print('Bu sürüm zaten çalışıyor. Yeniden başlatılmadı.')
             return
+        if use_vault:print("Özel kasa yedeği",checkpoint_vault(ROOT,account))
         DROP.parent.mkdir(exist_ok=True)
         require(not DROP.is_symlink(), 'Geçersiz ayar bağlantısı')
         tag, config = stage(Path(__file__).resolve().parent, ROOT)

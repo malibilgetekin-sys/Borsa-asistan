@@ -46,7 +46,7 @@ public class MainActivity extends Activity {
         return true;
     }
     private void snapshotBook(){
-        try{DeviceVault.schedule(this,localBook().toString());}catch(Exception e){notice("Otomatik yedek alınamadı.");}
+        try{DeviceVault.schedule(this,localBook().toString());AutoSync.request(this);}catch(Exception e){notice("Otomatik yedek alınamadı.");}
     }
     private void save(){
         getSharedPreferences(PREF,0).edit().putString(KEY,items.toString()).apply();snapshotBook();
@@ -73,7 +73,7 @@ public class MainActivity extends Activity {
         root.setPadding(dp(18),dp(18),dp(18),dp(24));
         root.setBackgroundColor(0xFFF5F7F6); scroll.addView(root);
         root.addView(text("Mehmet Ali BIST Intelligence",24,true));
-        root.addView(text("Portföy ve gecikmeli piyasa verisi · 1.8 · Kural tabanlı analiz",14,false));
+        root.addView(text("Portföy ve gecikmeli piyasa verisi · 1.9 · Kural tabanlı analiz",14,false));
         summary=text("",16,true); summary.setPadding(dp(12),dp(12),dp(12),dp(12));
         summary.setBackgroundColor(0xFFE2EEE8); root.addView(summary);
         dataStatus=text(buildSavedDataStatus(),13,false);
@@ -525,15 +525,19 @@ public class MainActivity extends Activity {
         EditText unit=field("Birim fiyat, hisse başı temettü veya nakit TL",numeric);
         EditText extra=field("Ek masraf ve vergi TL",numeric);
         f.addView(symbol);f.addView(quantity);f.addView(unit);f.addView(extra);
+        EditText tax=field("Temettü stopajı % · belgenizdeki oran, isteğe bağlı",numeric);
+        f.addView(tax);
         f.addView(button("Hareketi incele",()->{
             try{
                 String kind=type.getSelectedItem().toString();
                 boolean cash=kind.equals("Nakit bakiyesi");
                 if(cash && (symbol.length()+quantity.length()+extra.length()>0))throw new IllegalArgumentException();
                 JSONObject before=localBook();
+                double levy=tax.length()==0?0:Journal.withholding(kind,Long.parseLong(quantity.getText().toString()),number(unit.getText().toString()),number(tax.getText().toString()));
                 JSONObject after=Journal.apply(before,UUID.randomUUID().toString(),kind,
                     symbol.getText().toString().trim().toUpperCase(Locale.ROOT),cash?0:Long.parseLong(quantity.getText().toString()),
-                    number(unit.getText().toString()),extra.length()==0?0:number(extra.getText().toString()),System.currentTimeMillis());
+                    number(unit.getText().toString()),(extra.length()==0?0:number(extra.getText().toString()))+levy,System.currentTimeMillis());
+                if(levy>0){JSONArray h=after.getJSONArray("history");h.getJSONObject(h.length()-1).put("withholding",levy);}
                 new AlertDialog.Builder(this).setTitle("Gerçekleştiğini onaylıyor musunuz?")
                     .setMessage(Journal.overview(after).split("\n\n",3)[0]+"\n"+Journal.overview(after).split("\n\n",3)[1])
                     .setNegativeButton("İptal",null).setPositiveButton("Kaydet",(d,w)->{
@@ -549,12 +553,13 @@ public class MainActivity extends Activity {
     }
     private void assistant(){
         LinearLayout f=column();
-        f.addView(text("Risk, stop veya maliyet hakkında sorun. Güncel olmayan öneriler gösterilmez. İzlemeyi başlatırsanız kod, lot, maliyet, komisyon ve nakit HTTPS ile kendi sunucunuza iletilir. İzleme 8 saat veya sunucu yeniden başlayana kadar sürer. Portföy değişince yeniden başlatın.",14,false));
+        f.addView(text("Risk, stop veya maliyet hakkında sorun. Güncel olmayan öneriler gösterilmez. İzlemeyi başlatırsanız kod, lot, maliyet, komisyon ve nakit HTTPS ile kendi sunucunuza iletilir. Kasa etkin 1.9 sunucusunda izleme süre sınırı olmadan saklanır. Eşitlemeyi yedekler bölümünden açın.",14,false));
         EditText host=field("HTTPS sunucu",1),key=field("Kasa anahtarı",129),ask=field("Neden beklemeliyim?",1);
         host.setText(getSharedPreferences("connection",0).getString("origin",""));key.setSaveEnabled(false);
         f.addView(host);f.addView(key);f.addView(ask);
         Spinner spinner=new Spinner(this);
         spinner.setAdapter(new ArrayAdapter<String>(this,android.R.layout.simple_spinner_dropdown_item,new String[]{"3 kademe","4 kademe","5 kademe","6 kademe"}));
+        spinner.setSelection(getSharedPreferences("connection",0).getInt("ticks",3)-3);
         f.addView(spinner);
         TextView answer=text("",15,false);
         CheckBox polling=new CheckBox(this); polling.setText("Bu ekran açıkken 3 saniyede bir yenile");
@@ -566,6 +571,20 @@ public class MainActivity extends Activity {
             catch(Exception e){answer.setText("Kayıtlar okunamadı.");}
         };
         f.addView(button("Telefondaki kayıtları yorumla",explain));
+        TextView model=text("",14,false);
+        f.addView(button("Sunucudaki yerel modele sor",()->{
+            String origin=host.getText().toString().trim(),secret=key.getText().toString(),question=ask.getText().toString().trim();
+            if(question.isEmpty()||secret.length()<32){notice("Soru ve kasa erişimi gerekli.");return;}
+            model.setText("Kayıtlar inceleniyor…");
+            network.execute(()->{
+                try{
+                    JSONObject response=new JSONObject(ScanClient.privateCall(origin,secret,"assistant",new JSONObject().put("question",question).toString()));
+                    String result=response.getString("text");
+                    main.post(()->model.setText(result));
+                }catch(Exception e){main.post(()->{model.setText("Model bağlantısı yok. Yerel kurallar kullanılıyor.");explain.run();});}
+            });
+        }));
+        f.addView(model);
         for(String op:new String[]{"watch","read","stop"}){
             Button run=button(op.equals("watch")?"Portföyü gönder ve izlemeyi başlat":op.equals("read")?"Son durumu getir":"İzlemeyi durdur",()->{});
             f.addView(run);
@@ -589,8 +608,10 @@ public class MainActivity extends Activity {
                                     last[0]=new JSONObject();answer.setText("Sunucu ve telefon portföyü farklı. İzlemeyi yenileyin.");return;
                                 }
                             }catch(Exception e){last[0]=new JSONObject();answer.setText("Portföy eşleşmedi.");return;}
+                            if(op.equals("watch"))getSharedPreferences("connection",0).edit().putInt("ticks",3+spinner.getSelectedItemPosition()).apply();
                             last[1]=data.optJSONObject("outside");
                             last[0]=rows;explain.run();
+                            if(!data.optString("summary").isEmpty())answer.append("\n"+data.optString("summary"));
                             answer.append(rows.length()==0?"\nSunucu izlemesi kapalı.":"\nİzlenen hisse "+rows.length()+" · Bildirim ayarı "+(data.optBoolean("alerts")?"açık":"kapalı"));
                             long deadline=Long.MAX_VALUE;
                             for(Iterator<String> it=rows.keys();it.hasNext();){
@@ -647,12 +668,23 @@ public class MainActivity extends Activity {
                 }catch(Exception e){main.post(()->notice("Kopya doğrulanamadı."));}
             })));
         }
-        f.addView(text("Özel sunucu · 1.8 ve ayrı kasa yetkisi gerekir. Dosya telefonda şifrelenir. Geri yükleme yalnız boş portföye yapılır. Birleştirme yapılmaz.",14,false));
+        f.addView(text("Özel sunucu · 1.9 ve ayrı kasa yetkisi gerekir. Dosya telefonda şifrelenir. Geri yükleme yalnız boş portföye yapılır. Birleştirme yapılmaz.",14,false));
         EditText host=field("HTTPS adresi",InputType.TYPE_CLASS_TEXT);
         host.setText(getSharedPreferences("connection",0).getString("origin",""));
         EditText key=field("Kasa erişim anahtarı",129), pass=field("Yedek parolası (en az 12 karakter)",129),again=field("Gönderirken parolayı tekrarlayın",129);
         for(EditText e:new EditText[]{host,key,pass,again}){e.setSaveEnabled(false);f.addView(e);}
         TextView info=text("",14,true);f.addView(info);
+        info.setText(AutoSync.status(this));
+        f.addView(text("İsteğe bağlı çift yönlü eşitleme. Kasa anahtarı ve ayrı dosya parolası cihazda şifrelenir. Portföy değişiklikleri kendi HTTPS sunucunuza iletilir. Çakışmada yazma durur. Analiz için lot, nakit ve maliyet sunucuda açılır. Aşağıdaki elle yedekler ayrı tutulur.",14,false));
+        f.addView(button("Otomatik eşitlemeyi etkinleştir",()->{
+            try{
+                if(!pass.getText().toString().equals(again.getText().toString()))throw new IOException();
+                AutoSync.enable(this,host.getText().toString().trim(),key.getText().toString(),pass.getText().toString(),getSharedPreferences("connection",0).getInt("ticks",3));
+                pass.setText("");again.setText("");key.setText("");info.setText(AutoSync.status(this));
+            }catch(Exception e){info.setText("HTTPS adresi, kasa anahtarı ve iki kez girilen ayrı parolayı kontrol edin.");}
+        }));
+        f.addView(button("Eşitleme durumunu göster",()->info.setText(AutoSync.status(this))));
+        f.addView(button("Eşitlemeyi kapat ve cihaz yetkisini temizle",()->{AutoSync.disable(this);info.setText("Eşitleme kapalı. Sunucu izlemesi ayrı durdurulur.");}));
         for(boolean upload:new boolean[]{true,false}){
             Button action=button(upload?"Şifreli kopya gönder":"Sunucu kopyasını incele",()->{});
             f.addView(action);
@@ -797,8 +829,17 @@ public class MainActivity extends Activity {
             }
         });
     }
+    private final SharedPreferences.OnSharedPreferenceChangeListener remoteListener=(p,k)->{
+        if("remoteChange".equals(k)&&!isDestroyed()&&!isFinishing())recreate();
+    };
+    @Override protected void onPause(){
+        getSharedPreferences(PREF,0).unregisterOnSharedPreferenceChangeListener(remoteListener);
+        super.onPause();
+    }
     @Override protected void onResume(){
         super.onResume();
+        getSharedPreferences(PREF,0).registerOnSharedPreferenceChangeListener(remoteListener);
+        if(items!=null&&!updatingQuotes&&load())AutoSync.request(this);
         if(dataStatus!=null && !updatingQuotes){refresh();dataStatus.setText(buildSavedDataStatus());}
     }
     @Override protected void onDestroy(){super.onDestroy();network.shutdownNow();executor.shutdownNow();}
@@ -845,14 +886,16 @@ public class MainActivity extends Activity {
         EditText secret=field("Eşleştirme anahtarı",InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD);
         secret.setSaveEnabled(false);
         form.addView(host); form.addView(secret);
+        CheckBox renew=new CheckBox(this);renew.setText("Bildirim kaydını otomatik yenile · eşleştirme anahtarını cihazda şifreli tut");form.addView(renew);
         Button pair=new Button(this); pair.setText(R.string.pair);
         TextView result=text("",14,true);
         pair.setOnClickListener(v->{
             String url=host.getText().toString().trim(), key=secret.getText().toString();
+            final boolean automatic=renew.isChecked();
             secret.setText(""); pair.setEnabled(false); result.setText(R.string.waiting);
             network.execute(()->{
                 try{
-                    ((PushApp)getApplication()).pair(url,key);
+                    ((PushApp)getApplication()).pair(url,key,automatic);
                     getSharedPreferences("connection",0).edit().putString("origin",url).apply();
                     main.post(()->result.setText(R.string.paired));
                 }catch(Exception failure){

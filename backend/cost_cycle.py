@@ -109,11 +109,11 @@ class Monitor:
         self.slots=threading.BoundedSemaphore(4)
 
     def set(self,rows,now):
-        self.stops={k:v for k,v in self.stops.items() if k in rows and self.rows.get(k)==rows[k]}
-        self.pending={}
+        self.stops={k:v for k,v in self.stops.items() if k in rows}
+        self.pending={k:v for k,v in self.pending.items() if k in rows and self.rows.get(k)==rows[k]}
         self.rows=rows
         self.latest={}
-        self.until=now+8*3600000
+        self.until=253402300799000
 
     def risk(self,symbol,q,ctx):
         from position_monitor import monitor
@@ -181,6 +181,15 @@ class Monitor:
                         score=report.get('pressure_score',0)
                         result=calculate(self.rows[symbol],q,b,a,t,ctx,now,age,True,score)
                         result=self.follow(symbol,result,q,b,a,t,ctx,score,now,age)
+                        if result.get('expires',0)>now and send and not callable(send) and len(a['net'])>=3:
+                            flags=[]
+                            if t['volume_ratio']>=2:flags.append('Son tamamlanmış mumda yüksek hacim')
+                            if abs(score)>=70:flags.append('Güçlü işlem ve derinlik baskısı')
+                            if len(a['net'])>=3 and abs(a['net'][0][1])>0 and abs(a['net'][0][1])>=.45*sum(abs(x[1]) for x in a['net']):
+                                flags.append('Kurum yoğunlaşması')
+                            if flags:
+                                text=symbol+' · '+str(q['last'])+' TL · '+', '.join(flags)+'. Risk artabilir, işlem teyidi bekleyin. '+time.strftime('%H:%M:%S TSİ',time.gmtime(q['exchange_ts_ms']/1000+10800))
+                                send.enqueue(symbol+':flow:'+str(flags),text,result['expires'],now,2,symbol,result['status'])
                         if result.get('buy') and result['buy'][0]<=risk['stop']:
                             result=wait('Geri alım bölgesi stopla çakışıyor.')
                             self.pending.pop(symbol,None)
@@ -203,6 +212,13 @@ class Monitor:
             if not risk or risk['stop']<=risk['previous']:return
             event='STOP GÜNCEL'
         key=(symbol,event)
+        if send and not callable(send):
+            clock=lambda ts:time.strftime('%H:%M:%S',time.gmtime(ts/1000+10800))
+            text=f"{symbol} {event} · {result['price']} TL. {result['reason']} Stop {risk['stop']}. {clock(result['timestamp'])}–{clock(result['expires'])} TSİ."
+            if result.get('buy'):text+=f" {result['sell']} → {result['buy']} TL. {result['missed']} lot riski."
+            key=f"{symbol}:{event}:{risk['stop']}"
+            send.enqueue(key,text,result['expires'],now,0 if event in ('STOP','NEAR_STOP') else 1,symbol,result['status'])
+            return
         if not send or now-self.sent.get(key,-600000)<600000 or not self.slots.acquire(False):return
         self.sent[key]=now
         generation=self.rows

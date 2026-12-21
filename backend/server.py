@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from collections import deque
 from pathlib import Path
+import continuity, explain, copy
 import push, vault, cost_cycle, opportunity_alerts
 import observability
 from availability import Availability
@@ -65,9 +66,11 @@ def invalidate_stream():
     global _generation
     with _lock:
         _generation+=1
+        if _persistent:_persistent.outside={}
         _alerts.review({},time.time_ns()//1000000,cost_sender())
         _cost.latest.clear()
         _cost.pending.clear()
+        if _persistent:_persistent.save()
         _quotes.clear()
         _books.clear()
         _akde.clear()
@@ -141,12 +144,14 @@ class ValidationError(ValueError):
     pass
 
 
+_persistent=None
 _cost=cost_cycle.Monitor()
 _alerts=opportunity_alerts.Alerts()
 
 
 def cost_sender():
-    return (lambda text:push.Firebase()(text)) if os.getenv('BIST_COST_PUSH')=='1' else None
+    if os.getenv('BIST_COST_PUSH')!='1':return None
+    return _persistent or (lambda text:push.Firebase()(text))
 
 
 def outside_alerts(sample):
@@ -161,13 +166,16 @@ def outside_alerts(sample):
             rows.append(_analysis.report(symbol,_quotes,_books,_trades,now,MAX_AGE_MS))
     cash=sum(x['budget'] for x in _cost.rows.values())*10
     selected=opportunity_alerts.select(rows,_cost.rows,now,cash)
+    if _persistent:_persistent.outside=selected
     _alerts.review(selected,now,cost_sender())
 
 
 
 def cost_update(symbol,now):
     send=(lambda text:push.Firebase()(text)) if os.getenv("BIST_COST_PUSH")=="1" else None
-    _cost.update(symbol,_analysis,_quotes,_books,_trades,_akde,now,MAX_AGE_MS,send)
+    if symbol not in _cost.rows:return
+    _cost.update(symbol,_analysis,_quotes,_books,_trades,_akde,now,MAX_AGE_MS,_persistent if _persistent and send else send)
+    if _persistent:_persistent.save()
 
 
 def accept_quote(payload):
@@ -646,13 +654,24 @@ class Handler(BaseHTTPRequestHandler):
         self._json(404, {"error": "not_found"})
 
     def do_POST(self) -> None:  # noqa: N802
-        if self.path in ('/v1/vault','/v1/cost'):
+        if self.path in ('/v1/vault','/v1/cost','/v1/sync','/v1/assistant'):
             secret=os.getenv('BIST_VAULT_TOKEN','')
             if len(secret)<32 or secret in (CLIENT_TOKEN,INGEST_TOKEN,os.getenv('PAIR_TOKEN')) or not self._authorized(secret):
                 return self._json(401,dict(error='unauthorized'))
             try:
                 data=self._body()
-                if self.path=='/v1/vault':
+                if self.path=='/v1/assistant':
+                    with _lock:
+                        snapshot=copy.copy(_cost)
+                        snapshot.rows=_cost.rows.copy()
+                        snapshot.latest=_cost.latest.copy()
+                        summary=_persistent.session.get('summary','') if _persistent else ''
+                    status,reply=200,explain.answer(data['question'],snapshot,summary,time.time_ns()//1000000)
+                elif self.path=='/v1/sync':
+                    if not _persistent:raise RuntimeError()
+                    with _lock:
+                        status,reply=_persistent.sync(data,time.time_ns()//1000000)
+                elif self.path=='/v1/vault':
                     status,reply=vault.handle(data)
                 else:
                     op=data['op']
@@ -664,21 +683,25 @@ class Handler(BaseHTTPRequestHandler):
                     now=time.time_ns()//1000000
                     with _lock:
                         if op!='read':
-                            _cost.set(rows,now)
-                            _cost.ticks=ticks
+                            if _persistent:
+                                _persistent.replace(rows,ticks,now)
+                                _persistent.save()
+                            else:
+                                _cost.set(rows,now)
+                                _cost.ticks=ticks
                         if now>=_cost.until:
                             _cost.set({},now)
                         for symbol in list(_cost.rows):
                             cost_update(symbol,now)
                         if op!='read':_alerts.active.clear()
                         active={k:v for k,v in _alerts.active.items() if now<v['expires_ms']}
-                        status,reply=200,dict(outside=active,holdings=_cost.rows.copy(),until=_cost.until,rows=_cost.latest.copy(),alerts=os.getenv('BIST_COST_PUSH')=='1')
+                        status,reply=200,dict(summary=_persistent.session.get('summary','') if _persistent else '',outside=active,holdings=_cost.rows.copy(),until=_cost.until,rows=_cost.latest.copy(),alerts=os.getenv('BIST_COST_PUSH')=='1')
             except (KeyError,TypeError,ValueError,OverflowError):
                 return self._json(400,dict(error='invalid'))
             except Exception:
                 return self._json(503,dict(error='unavailable'))
             return self._json(status,reply)
-        if self.path in ("/v1/pair/config","/v1/pair/register"):
+        if self.path in ("/v1/pair/config","/v1/pair/register","/v1/pair/renew"):
             secret=os.getenv("PAIR_TOKEN","")
             if len(secret)<32 or secret in (CLIENT_TOKEN,INGEST_TOKEN) or not self._authorized(secret):
                 self._json(401,{"error":"unauthorized"})
@@ -688,7 +711,9 @@ class Handler(BaseHTTPRequestHandler):
                 if self.path.endswith("/config"):
                     self._json(200,push.settings())
                 else:
-                    push.register(data)
+                    with _lock:
+                        if self.path.endswith("/renew"):push.renew(data)
+                        else:push.register(data)
                     self._json(200,{"registered":True})
             except (ValueError,ValidationError):
                 self._json(422,{"error":"invalid pairing"})
@@ -715,6 +740,9 @@ class Handler(BaseHTTPRequestHandler):
 
 def main() -> None:
     os.umask(0o077)
+    global _persistent
+    if os.getenv('BIST_VAULT_DIR'):
+        _persistent=continuity.Store(os.environ['BIST_VAULT_DIR'],os.environ['BIST_VAULT_TOKEN'],_cost)
     if not CLIENT_TOKEN or not INGEST_TOKEN:
         raise SystemExit("CLIENT_API_TOKEN and INGEST_API_TOKEN must be set; refusing insecure startup")
     if CLIENT_TOKEN == INGEST_TOKEN:
@@ -739,6 +767,8 @@ def main() -> None:
         httpd.initial_count = initial_count
     print(f"BIST Assistant gateway listening on {HOST}:{PORT}")
     stop=threading.Event()
+    if _persistent:
+        threading.Thread(target=continuity.worker,args=(stop,_persistent,_lock,(lambda text:push.Firebase()(text)) if cost_sender() else None,_availability.state),daemon=True).start()
     if os.getenv('FI_EXPORT'):
         threading.Thread(target=follow_export,args=(stop,),daemon=True).start()
     elif os.getenv('FI_TOKEN_FILE') or os.getenv('FI_CACHE'):

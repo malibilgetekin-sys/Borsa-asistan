@@ -5,6 +5,11 @@ import java.util.*;
 
 /** User-confirmed local records. No network or broker. Prices exclude charges. */
 public final class Journal {
+    public static double withholding(String kind,long qty,double gross,double percent){
+        if(!"Temettü".equals(kind)||qty<1||!Numbers.finite(gross)||gross<0||!Numbers.finite(percent)||percent<0||percent>100)throw new IllegalArgumentException();
+        return java.math.BigDecimal.valueOf(gross).multiply(java.math.BigDecimal.valueOf(qty))
+            .multiply(java.math.BigDecimal.valueOf(percent)).movePointLeft(2).setScale(2,java.math.RoundingMode.HALF_UP).doubleValue();
+    }
     public static JSONObject paste(String raw) throws JSONException {
         JSONArray a=new JSONArray();
         for(String line:raw.trim().split("[\\r\\n]+")){

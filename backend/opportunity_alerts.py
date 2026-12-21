@@ -32,6 +32,9 @@ class Alerts:
 
     def publish(self,key,text,expiry,send,valid):
         self.events.append((key,text))
+        if send and not callable(send):
+            send.general(key,text,expiry,time.time_ns()//1000000)
+            return
         if not send or not self.limit.acquire(False):return
         def worker():
             try:

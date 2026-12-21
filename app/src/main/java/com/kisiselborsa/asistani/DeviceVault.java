@@ -14,7 +14,7 @@ import org.json.JSONObject;
 final class DeviceVault {
     private static final String KEY="portfolio-safety-v1";
     private static final ExecutorService worker=Executors.newSingleThreadExecutor();
-    private static SecretKey key(boolean create)throws Exception{
+    static synchronized SecretKey key(boolean create)throws Exception{
         KeyStore store=KeyStore.getInstance("AndroidKeyStore");
         store.load(null);
         if(store.containsAlias(KEY))return (SecretKey)store.getKey(KEY,null);
@@ -34,9 +34,12 @@ final class DeviceVault {
     static void schedule(Context ctx,String json){
         Context c=ctx.getApplicationContext();
         worker.execute(()->{
+            try{protect(c,json);}catch(Exception ex){c.getSharedPreferences("recovery",0).edit().putBoolean("error",true).apply();}
+        });
+    }
+    static synchronized void protect(Context c,String json)throws Exception{
             SharedPreferences state=c.getSharedPreferences("recovery",0);
-            try{
-                if(new JSONObject(json).getJSONArray("items").length()==0)return;
+            {
                 int i=(state.getInt("slot",-1)+1)%5;
                 synchronized(DeviceVault.class){
                     Cipher cipher=Cipher.getInstance("AES/GCM/NoPadding");
@@ -50,7 +53,6 @@ final class DeviceVault {
                     if(!json.equals(read(c,i)))throw new IOException();
                     state.edit().putInt("slot",i).putLong("time"+i,System.currentTimeMillis()).remove("error").apply();
                 }
-            }catch(Exception e){state.edit().putBoolean("error",true).apply();}
-        });
+            }
     }
 }

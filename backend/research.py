@@ -210,6 +210,11 @@ class Research:
                        and v.get('inflation_adjusted')==row.get('inflation_adjusted')
                        and v.get('sector_type')==row.get('sector_type')
                        and v['source']==row['source'] and 0<=now-v['available_ms']<=age]
+                if row.get('sector_label'):
+                    ratios=[v['sector_pct'] for v in peers if v.get('sector_label')==row['sector_label'] and 'sector_pct' in v]
+                    if len(ratios)>=3 and row.get('inflation_adjusted') is not None and row.get('months'):
+                        out[kind]['sector_median']=median(ratios)
+                        out[kind]['sector_gap']=row['sector_pct']-median(ratios)
                 out[kind]['peer_count']=len(peers)
                 if len(peers)>=3:
                     out[kind]['median_margin']=median(v['margin'] for v in peers)
