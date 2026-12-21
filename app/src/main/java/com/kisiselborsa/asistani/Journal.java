@@ -106,6 +106,7 @@ public final class Journal {
             out.append("\n\n").append(date.format(new Date(e.getLong("time")))).append(" · ").append(e.getString("type"));
             if(e.has("code"))out.append(String.format(Locale.US," %s · %.0f × %.4f TL · gider %.2f",e.getString("code"),e.getDouble("lot"),e.getDouble("price"),e.getDouble("charges")));
             else out.append(String.format(Locale.US," %.2f TL",e.getDouble("amount")));
+            if(e.has("source"))out.append(" · ").append(e.optString("source"));
             if(e.has("net"))out.append(String.format(Locale.US," · net %+.2f TL",e.getDouble("net")));
         }
         return String.format(Locale.US,"Maliyet toplamı %.2f TL\nNakit %s\nKayıtlı satış ve temettü neti %+.2f TL\n%s\n%d hareket · son 150 kayıt · İstanbul saati",

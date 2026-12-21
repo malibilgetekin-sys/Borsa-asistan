@@ -32,6 +32,7 @@ for seq in range(cycles):
     t=time.perf_counter()
     result=server.current_scan()
     latencies.append(1000*(time.perf_counter()-t))
+    if seq%25==0:print(seq,round(time.process_time(),2),Path("/proc/self/statm").read_text().split()[1],flush=True,file=sys.stderr)
     assert result['universe_size']==576 and result['provider_verified'] is False
     assert not result['candidates']['up'] and not result['candidates']['down']
     assert all(len(rows)<=1000 for rows in server._trades.values())

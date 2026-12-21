@@ -32,6 +32,9 @@ def topics(title):
         "hukuk":{"dava","ceza","yaptırım","tedbir"},
         "makro":{"faiz","enflasyon","kur","tüfe"},
         "finansal sonuç":{"bilanço","kâr","zarar","ciro"},
+        "işlem riski":{"durdurma","durdurulması","yasak","kısıtlama","iptal","iptali","konkordato"},
+        "yönetim":{"atama","istifa","yönetim","denetçi"},
+        "operasyon":{"üretim","kapasite","tesis","yatırım","ihracat"},
     }
     return [topic for topic,words in groups.items() if words & terms]
 
@@ -239,6 +242,10 @@ class Research:
                     and f['available_ms']<=e['available_ms']):
                 e['contract_to_revenue_pct']=100*e['amount_try']/f['revenue']
         out['research_flags']=[]
+        if f and 'margin_gap' in f:
+            out['research_flags'].append(f"Sektör medyanına göre marj farkı {f['margin_gap']:+.2f} puan · {len(peers)} karşılaştırma")
+        if any('işlem riski' in e.get('topics',[]) for e in out['events']):
+            out['research_flags'].append('Başlıkta risk terimi var. Güncel resmî durumu doğrulayın.')
         if f and f['cash_divergence']:
             out['research_flags'].append('Kâr ve nakit akışı ayrışıyor')
         if any(e['kind']=='KAP' for e in out['events']):

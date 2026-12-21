@@ -73,7 +73,7 @@ public class MainActivity extends Activity {
         root.setPadding(dp(18),dp(18),dp(18),dp(24));
         root.setBackgroundColor(0xFFF5F7F6); scroll.addView(root);
         root.addView(text("Mehmet Ali BIST Intelligence",24,true));
-        root.addView(text("Portföy ve gecikmeli piyasa verisi · 2.0 · Kural tabanlı analiz",14,false));
+        root.addView(text("Portföy ve gecikmeli piyasa verisi · 2.1 · Kural tabanlı analiz",14,false));
         summary=text("",16,true); summary.setPadding(dp(12),dp(12),dp(12),dp(12));
         summary.setBackgroundColor(0xFFE2EEE8); root.addView(summary);
         dataStatus=text(buildSavedDataStatus(),13,false);
@@ -239,6 +239,10 @@ public class MainActivity extends Activity {
                     updatingQuotes=false;notice("Portföy değişti. Güncellemeyi tekrarlayın.");refresh();return;
                 }
                 items=snapshot;
+                try{
+                    JSONObject b=localBook();
+                    if(Performance.archive(b,System.currentTimeMillis()))getSharedPreferences(PREF,0).edit().putString("history",b.getJSONArray("history").toString()).putString(KEY,items.toString()).apply();
+                }catch(Exception ignored){notice("Kapanış arşive eklenemedi.");}
                 save();
                 updatingQuotes=false;
                 refresh();

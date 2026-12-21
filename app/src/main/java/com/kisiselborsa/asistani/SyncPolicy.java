@@ -45,17 +45,81 @@ public final class SyncPolicy {
             String value=k.equals("ledger")?ledger.toString():doc.optString(k,"missing");
             hashes.put(k,digest(value.getBytes("UTF-8")));
         }
+        JSONArray h=doc.getJSONArray("history");
+        hashes.put("count",h.length()).put("history",digest(h.toString().getBytes("UTF-8")));
+        JSONObject rows=new JSONObject();
+        for(JSONObject row:index(doc).values())rows.put(row.getString("code"),digest(row.toString().getBytes("UTF-8")));
+        hashes.put("rows",rows).put("cash",digest((doc.has("cash")?Double.toString(doc.getDouble("cash")):"missing").getBytes("UTF-8")));
         return hashes;
     }
     public static JSONObject merge(JSONObject base,JSONObject left,JSONObject right)throws Exception{
         JSONObject a=fingerprints(left),b=fingerprints(right),out=null;
         for(String k:groups){
             String prior=base.getString(k),x=a.getString(k),y=b.getString(k);
-            if(!x.equals(y)&&!prior.equals(x)&&!prior.equals(y))throw new IllegalArgumentException();
+            if(!x.equals(y)&&!prior.equals(x)&&!prior.equals(y)){
+                if(!k.equals("ledger"))throw new IllegalArgumentException();
+                out=combine(base,left,right);
+                continue;
+            }
             JSONObject winner=prior.equals(x)?right:left;
             if(k.equals("ledger"))out=new JSONObject(winner.toString());
             else out.put(k,winner.opt(k));
         }
         return clean(out);
+    }
+    static Map<String,JSONObject> index(JSONObject b)throws Exception{
+        Map<String,JSONObject> rows=new LinkedHashMap<>();
+        JSONArray a=b.getJSONArray("items");
+        for(int i=0;i<a.length();i++){
+            JSONObject row=a.getJSONObject(i);
+            if(rows.put(row.getString("code"),row)!=null)throw new IllegalArgumentException();
+        }
+        return rows;
+    }
+    // Only reconcile independent, journaled trades. Never invent ordering for a shared stock.
+    static JSONObject combine(JSONObject base,JSONObject left,JSONObject right)throws Exception{
+        JSONObject out=new JSONObject(left.toString());
+        int n=base.getInt("count");
+        JSONArray h=new JSONArray();
+        Map<String,JSONObject> rows=index(out);
+        List<JSONObject> extra=new ArrayList<>();
+        Set<String> used=new HashSet<>();
+        for(JSONObject side:new JSONObject[]{left,right}){
+            JSONArray events=side.getJSONArray("history"),prefix=new JSONArray();
+            for(int i=0;i<n;i++)prefix.put(events.getJSONObject(i));
+            if(!digest(prefix.toString().getBytes("UTF-8")).equals(base.getString("history")))throw new IllegalArgumentException();
+            if(side==left)h=prefix;
+            JSONObject orig=base.getJSONObject("rows"),now=fingerprints(side).getJSONObject("rows");
+            Set<String> touched=new HashSet<>(),keys=new HashSet<>();
+            double delta=0;
+            for(int i=n;i<events.length();i++){
+                JSONObject e=events.getJSONObject(i);
+                if(!Arrays.asList("Alış","Satış","Temettü").contains(e.getString("type")))throw new IllegalArgumentException();
+                touched.add(e.getString("code"));extra.add(e);delta+=e.getDouble("delta");
+            }
+            if(touched.isEmpty()||!Collections.disjoint(used,touched))throw new IllegalArgumentException();
+            used.addAll(touched);
+            for(JSONObject obj:new JSONObject[]{orig,now}){
+                Iterator<String> it=obj.keys();while(it.hasNext())keys.add(it.next());
+            }
+            for(String code:keys)if(!touched.contains(code)&&!orig.optString(code).equals(now.optString(code)))throw new IllegalArgumentException();
+            if(side.has("cash")){
+                double initial=side.getDouble("cash")-delta;
+                String cash=Double.toString(initial);
+                if(!digest(cash.getBytes("UTF-8")).equals(base.getString("cash")))throw new IllegalArgumentException();
+                if(side==right){
+                    double balance=out.getDouble("cash")+delta;
+                    if(balance<0)throw new IllegalArgumentException();
+                    out.put("cash",balance);
+                }
+            }else if(!digest("missing".getBytes("UTF-8")).equals(base.getString("cash")))throw new IllegalArgumentException();
+            if(side==right){
+                Map<String,JSONObject> r=index(side);
+                for(String code:touched)if(r.containsKey(code))rows.put(code,r.get(code));else rows.remove(code);
+            }
+        }
+        Collections.sort(extra,(x,y)->Long.compare(x.optLong("time"),y.optLong("time")));
+        for(JSONObject e:extra)h.put(e);
+        return out.put("items",new JSONArray(rows.values())).put("history",h);
     }
 }

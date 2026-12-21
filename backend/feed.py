@@ -78,3 +78,15 @@ def supervise(adapter, accept, invalidate, stop, batch_size, clock=time.monotoni
                 pass
         stop.wait(delay)
         delay=min(60,delay*2)
+
+
+def corroborate(primary,secondary,source,now,age):
+    if (not source or primary['source']==source or secondary.get('source')!=source
+        or primary['symbol']!=secondary.get('symbol')):return False
+    for record in (primary,secondary):
+        ts=record.get('exchange_ts_ms')
+        if type(ts)!=int or not 0<=now-ts<=age:return False
+        if record.get('status')!='LIVE':return False
+    return (abs(primary['exchange_ts_ms']-secondary['exchange_ts_ms'])<=500
+            and all(primary.get(k) is not None and primary[k]==secondary.get(k)
+                    for k in ('last','volume','bid','ask')))

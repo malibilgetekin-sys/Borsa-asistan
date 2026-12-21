@@ -33,3 +33,18 @@ for i in range(8):
     adb('shell','input','swipe','540','1950','540','710','450')
 else:
     raise AssertionError('Missing synthetic holding '+sys.argv[1])
+for step in range(14):
+    visible=[s for s,_ in labels()]
+    if sys.argv[1]=='seed' and any('ikisini de' in s for s in visible) and any('komisyon oran' in s for s in visible):
+        tap('ikisini de')
+        tap('komisyon oran')
+        time.sleep(2)
+        break
+    if sys.argv[1]=='upgrade' and visible.count('0.0900')>=2:
+        print('PASS both commission preferences')
+        break
+    adb('shell','input','swipe','540','1700','540','1070','400')
+else:
+    raise AssertionError('Missing commission settings')
+for _ in range(7):
+    adb('shell','input','swipe','540','490','540','2090','220')

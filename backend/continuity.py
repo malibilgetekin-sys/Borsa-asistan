@@ -77,6 +77,20 @@ class Store:
                                 reason=item.get('reason','')[:200],stop=item['risk'].get('stop'),source=item['source']))
             del history[:-256]
 
+    def performance(self):
+        # Directional evidence only, no simulated fills. Exclude neutral states.
+        lines=[]
+        for symbol,rows in self.memory.items():
+            results=[]
+            for r in rows:
+                side={'İZLE':-1,'YENİDEN ALIM İZLE':1}.get(r['state'])
+                if side and 'change' in r:results.append(side*r['change'])
+            if results:
+                hits=sum(x>0 for x in results)
+                graph=''.join('↑' if x>0 else '↓' if x<0 else '·' for x in results[-24:])
+                lines.append(f"{symbol} {hits}/{len(results)} · %{100*hits/len(results):.1f} {graph}")
+        return ('\n5–6 dk yön uyumu · satış ve dönüş izlemleri, işlem getirisi değildir\n'+'\n'.join(lines[:30])) if lines else ''
+
     def recall(self,question):
         codes=[s for s in self.memory if s in question.upper()]
         records=sorted(((r['time'],s,r) for s in codes or self.memory for r in self.memory[s]),reverse=True)

@@ -67,6 +67,44 @@ public final class Performance {
             else try{out+=String.format(Locale.US,"%%%+.2f",dietz(events,start,end));}
             catch(IllegalArgumentException ex){out+="kayıtlar yetersiz";}
         }
-        return out;
+        return out+graph(events);
+    }
+    public static boolean archive(JSONObject book,long now)throws JSONException{
+        if(!book.has("cash"))return false;
+        JSONArray rows=book.getJSONArray("items"),h=book.getJSONArray("history");
+        if(rows.length()==0)return false;
+        double nav=book.getDouble("cash");
+        long stamp=0;
+        for(int i=0;i<rows.length();i++){
+            JSONObject r=rows.getJSONObject(i);
+            long ts=r.optLong("quoteEpochSeconds",0);
+            if(!MarketDataRules.isFreshCompletedDailyCandle(ts,now)||i>0&&ts!=stamp||
+                !"delayed_verified".equals(r.optString("quoteStatus"))||
+                !r.getString("code").equals(r.optString("quotedCode"))||!(r.getDouble("price")>0))return false;
+            stamp=ts;
+            nav+=r.getDouble("lot")*r.getDouble("price");
+        }
+        Calendar day=Calendar.getInstance(TimeZone.getTimeZone("Europe/Istanbul"));
+        day.setTimeInMillis(stamp*1000);
+        day.set(Calendar.HOUR_OF_DAY,23);day.set(Calendar.MINUTE,59);day.set(Calendar.SECOND,59);
+        long close=day.getTimeInMillis();
+        if(h.length()>0&&h.getJSONObject(h.length()-1).getLong("time")>=close)return false;
+        if(!Numbers.finite(nav)||nav<=0)return false;
+        h.put(new JSONObject().put("type","Ekstre değeri").put("time",close).put("amount",nav)
+            .put("source","Yahoo · gecikmeli kapanış").put("id","close-"+close));
+        return true;
+    }
+    public static String graph(JSONArray events)throws JSONException{
+        List<Double> values=new ArrayList<>();
+        for(int i=events.length()-1;i>=0&&values.size()<30;i--){
+            JSONObject e=events.getJSONObject(i);
+            if("Ekstre değeri".equals(e.getString("type")))values.add(e.getDouble("amount"));
+        }
+        if(values.size()<2)return "";
+        Collections.reverse(values);
+        double low=Collections.min(values),high=Collections.max(values);
+        StringBuilder chart=new StringBuilder("\nNakit dahil değer · eski → yeni\n");
+        for(double v:values)chart.append("▁▂▃▄▅▆▇█".charAt(high==low?3:(int)Math.round(7*(v-low)/(high-low))));
+        return chart+String.format(Locale.US,"\n%.2f – %.2f TL · para hareketleri dahil",low,high);
     }
 }

@@ -183,6 +183,15 @@ def cost_update(symbol,now):
 def accept_quote(payload):
     """Called under gateway lock; retry identical quotes if monitoring failed."""
     value = validate_quote(payload)
+    reference=os.getenv("BIST_REFERENCE_SOURCE")
+    if reference:
+        try:
+            other=validate_quote(payload.get("reference"))
+            if not feed.corroborate(value,other,reference,time.time_ns()//1000000,MAX_AGE_MS):
+                raise ValidationError("reference mismatch")
+        except ValidationError:
+            invalidate_stream()
+            raise
     if not _store.put("quote", value):
         raise ValidationError("out-of-order or conflicting quote")
     _quotes[value["symbol"]] = value
@@ -558,7 +567,7 @@ class Handler(BaseHTTPRequestHandler):
             result = {"status": "ok", "service": "bist-assistant-gateway"}
             if os.getenv("BIST_RELEASE"):
                 result.update(release=os.environ["BIST_RELEASE"], universe=_scan_health.get("universe_size") or self.server.initial_count,
-                              scan_ok=not _scan_health["consecutive_errors"])
+                              scan_ok=not _scan_health["consecutive_errors"],scan_ms=_scan_health['last_success_ms'])
             self._json(200, result)
             return
         if not self._authorized(CLIENT_TOKEN):
@@ -699,7 +708,7 @@ class Handler(BaseHTTPRequestHandler):
                             cost_update(symbol,now)
                         if op!='read':_alerts.active.clear()
                         active={k:v for k,v in _alerts.active.items() if now<v['expires_ms']}
-                        status,reply=200,dict(summary=_persistent.session.get('summary','') if _persistent else '',outside=active,holdings=_cost.rows.copy(),until=_cost.until,rows=_cost.latest.copy(),alerts=os.getenv('BIST_COST_PUSH')=='1')
+                        status,reply=200,dict(summary=_persistent.session.get('summary','')+_persistent.performance() if _persistent else '',outside=active,holdings=_cost.rows.copy(),until=_cost.until,rows=_cost.latest.copy(),alerts=os.getenv('BIST_COST_PUSH')=='1')
             except (KeyError,TypeError,ValueError,OverflowError):
                 return self._json(400,dict(error='invalid'))
             except Exception:

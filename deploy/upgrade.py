@@ -220,6 +220,7 @@ def activate(drop, config, tag, port, timeout=35, worker=None):
         verify(tag)
         if worker:
             system('is-active', '--quiet', worker[0].name)
+            if b"Wants=bist-sentinel.timer" in config:system("is-active","--quiet","bist-sentinel.timer")
     except BaseException:
         try:
             atomic(drop, saved(archive) if archive else old)
@@ -293,6 +294,29 @@ def enable_vault(root,account):
     return f'EnvironmentFile={env}\nReadWritePaths={db}\n'.encode()
 
 
+def sentinel_config(release,port):
+    return (HEADER+f"""[Unit]
+Description=BIST local health and optional external heartbeat
+[Service]
+Type=oneshot
+User=bist
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+InaccessiblePaths=-/opt/bist/forinvest-test
+Environment=PORT={int(port)}
+EnvironmentFile=-/etc/bist-sentinel.env
+ExecStart=/usr/bin/python3 -I -B {release}/backend/sentinel.py
+TimeoutStartSec=40
+""".encode(), HEADER+b"""[Unit]
+Description=BIST health timer
+[Timer]
+OnActiveSec=45s
+OnUnitActiveSec=60s
+AccuracySec=5s
+""")
+
 def main():
     require(os.geteuid() == 0 and sys.version_info >= (3,10), 'root ve Python 3.10+ gerekli')
     os.umask(0o022)
@@ -340,7 +364,20 @@ def main():
         subprocess.run(['/usr/bin/python3','-I','-c',
                         'import json,sys;json.load(open(sys.argv[1]))',snapshot],
                        user=account.pw_uid,group=group.gr_gid,extra_groups=[],check=True)
-        activate(DROP, config, tag, port, worker=(worker,worker_config(release)))
+        config+=b"\n[Unit]\nWants=bist-sentinel.timer\n"
+        paths=[DROP.parent.parent/('bist-sentinel.'+kind) for kind in ('service','timer')]
+        for path in paths:
+            require(not path.is_symlink() and (not path.exists() or path.read_bytes().startswith(HEADER)), 'Gözlem birimi çakışması')
+        prior=[path.read_bytes() if path.exists() else None for path in paths]
+        try:
+            for path,content in zip(paths,sentinel_config(release,port)):atomic(path,content)
+            activate(DROP, config, tag, port, worker=(worker,worker_config(release)))
+        except BaseException:
+            if prior[1] is None:
+                subprocess.run(['systemctl','stop','bist-sentinel.timer'],capture_output=True,timeout=30)
+            for path,content in zip(paths,prior):atomic(path,content)
+            system('daemon-reload')
+            raise
 
 
 if __name__ == '__main__':
