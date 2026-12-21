@@ -22,6 +22,7 @@ import os
 import re
 import threading
 import time
+import availability as schedule
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 from storage import SnapshotStore
@@ -175,6 +176,7 @@ def cost_update(symbol,now):
     send=(lambda text:push.Firebase()(text)) if os.getenv("BIST_COST_PUSH")=="1" else None
     if symbol not in _cost.rows:return
     _cost.update(symbol,_analysis,_quotes,_books,_trades,_akde,now,MAX_AGE_MS,_persistent if _persistent and send else send)
+    if _persistent:_persistent.remember(symbol,now)
     if _persistent:_persistent.save()
 
 
@@ -337,13 +339,14 @@ def accept_record(record):
                 _availability.receive(payload, time.time_ns()//1000000)
             except ValueError:
                 raise ValidationError("invalid feed status") from None
-            if not payload['connected'] or payload['session'] in ('CLOSED','HALTED'):
+            if not payload['connected'] or payload['session']!='OPEN' or schedule.phase(time.time_ns()//1000000) not in ('OPEN','UNCONFIGURED'):
                 invalidate_stream()
             return dict(symbol=None)
         if path in ("/internal/v1/quote","/internal/v1/order-book","/internal/v1/depth-parts",
                     "/internal/v1/trade","/internal/v1/akde") and os.getenv('BIST_FEED_SOURCE'):
             state = _availability.state(time.time_ns()//1000000)
             if (not isinstance(payload,dict) or payload.get('source')!=os.getenv('BIST_FEED_SOURCE')
+                    or schedule.phase(time.time_ns()//1000000,payload.get('symbol')) not in ('OPEN','UNCONFIGURED')
                     or state['session']!='OPEN' or not state['provider_connected']):
                 raise ValidationError("inactive market feed")
         if path == "/internal/v1/quote":
@@ -603,7 +606,7 @@ class Handler(BaseHTTPRequestHandler):
                     paired=push.token_ok(Path(os.environ['FCM_DEVICE_FILE']).read_text().strip())
                 except (ValueError,OSError,KeyError):
                     paired=False
-                status={**_availability.state(now), "observed_ms":now,
+                status={**_availability.state(now), "calendar":schedule.phase(now), "observed_ms":now,
                         "universe_valid":valid, "universe_size":len(universe),
                         "fresh_quotes":count(_quotes), "fresh_books":count(_books),
                         "fresh_akde":count(_akde), "device_registered":paired,
@@ -666,6 +669,7 @@ class Handler(BaseHTTPRequestHandler):
                         snapshot.rows=_cost.rows.copy()
                         snapshot.latest=_cost.latest.copy()
                         summary=_persistent.session.get('summary','') if _persistent else ''
+                        if _persistent:summary+="\n"+_persistent.recall(data["question"])
                     status,reply=200,explain.answer(data['question'],snapshot,summary,time.time_ns()//1000000)
                 elif self.path=='/v1/sync':
                     if not _persistent:raise RuntimeError()

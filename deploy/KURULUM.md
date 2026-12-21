@@ -34,7 +34,7 @@ Para birimi TRY, birim açıkça 1, 1000 veya 1000000 olarak doğrulanmış olma
 
 BIST_WARN_TICKS 1–20 arasındadır. Varsayılan 3 korunur. Mevcut harici bildirim sürecindeki metin ve yapılandırma uyumu teyit edilmeden varsayılanı değiştirmeyin. Gateway’in otomatik yeniden başlatması ve günlük yazım hızı sınırlıdır. Journald saklama süresi ve diğer servislerin ayarları değiştirilmez.
 
-## 1.9 · Özel kasa ve izleme
+## 2.0 · Özel kasa ve izleme
 
 Mevcut 1.6 ve 1.7 kurulumunda yalnız telefon güncellemesi için sunucu değişikliği gerekmez. İsteğe bağlı --vault açılışında yalnız özel terminalde parola yöneticisinden ürettiğiniz yeni rastgele 40–100 harf ve rakamı iki kez girin. Diğer servislerin anahtarlarını kullanmayın. Özel dosya /opt/bist576-releases/private/vault.env yalnız root tarafından okunur. Yeniden kurulum ilk ayarı korur. Gönderim öncesinde HTTPS ters vekilinin /v1/vault ve /v1/cost yollarına kimlik doğrulama başlığını aktardığını ve istek gövdelerini kaydetmediğini kontrol edin. Dışarıya açık HTTP kullanmayın.
 
@@ -49,3 +49,9 @@ FCM_ANDROID_PACKAGE isteğe bağlı olarak com.kisiselborsa.asistani.migration o
 Android 8+ eşitleme ayrı ve benzersiz bir dosya parolası kullanır. /v1/sync ve /v1/assistant yolları yalnız özel HTTPS üzerinden erişilebilir olmalıdır. Şifreli belge en fazla 160000 bayt, istek toplamı 256 KiB. Cihaz değişiklikleri hemen kuyruğa alınır. Periyodik iş en az 15 dakika aralıkla Android zamanlamasına tabidir. İlk bağlantıda dolu ve farklı iki kopya birleştirilmez. Geçerli yerel yedeği dışa aktarmadan sürümü değiştirmeyin.
 
 BIST_LOCAL_OLLAMA varsayılan kapalıdır. Yalnız yerel ve bulut özellikleri devre dışı bırakılmış Ollama kurulumundaki önceden kurulu model adı verilebilir. İletişim 127.0.0.1:11434/api/generate ile sınırlıdır. Model yalnız kanıt seçebilir. Sayısal sonuç veya işlem önerisi oluşturmasına izin verilmez. Bu paket model indirmez. Otomatik token yenileme eşleştirmede açıkça seçilirse ayrı Android Keystore şifrelemesi kullanılır. Gerçek Firebase yetkisi ve cihaz testi gereklidir.
+
+## Bağımsız gözlem ve takvim
+
+backend/watchdog.py aynı makinede mevcut PORT ve CLIENT_API_TOKEN ortamıyla çağrılır. Salt okunur denetimdir. Çıkış 0 yerel servislerin, taramanın ve disk eşiğinin geçtiğini gösterir. OAuth ve bildirim teslimi ayrı kalır. Otomatik bir gözlem zamanlayıcısı kurulmaz.
+
+BIST_CALENDAR için doğrulanmış BIST bülteninden yerel JSON üretildiğinde BIST_CALENDAR_SHA256 ile sabitleyin. source resmî HTTPS bağlantısı, issued_ms ve expires_ms geçerlilik aralığıdır. days içindeki İstanbul tarihi YYYY-MM-DD anahtarına windows ve halts dizileri bağlanır. Aralıklar gün başından dakika cinsinden ve bitiş hariçtir. windows kayıtları başlangıç, bitiş ve OPENING, OPEN, CLOSING, RESTRICTED veya HALTED durumunu içerir. Tatilde boş liste kullanılır. halts kayıtları sembol, başlangıç ve bitiş içerir. Özet doğrulaması kaynağın resmîliğini tek başına kanıtlamaz. Takvim tanımlanmazsa sağlayıcının seans durumu ayrı izlenir.

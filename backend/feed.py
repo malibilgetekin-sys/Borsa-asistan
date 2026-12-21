@@ -59,7 +59,7 @@ def supervise(adapter, accept, invalidate, stop, batch_size, clock=time.monotoni
             check=clock()+30
             while not stop.is_set():
                 seq,record=adapter.read()
-                if type(seq) is not int or (previous is not None and seq!=previous+1):
+                if type(seq) is not int or seq<0 or (previous is not None and seq!=previous+1):
                     raise ValueError('sequence gap')
                 if clock()>=check:
                     if universe(int(time.time()*1000))[0]!=symbols:

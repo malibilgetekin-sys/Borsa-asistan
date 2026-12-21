@@ -31,6 +31,7 @@ class Store:
         self.queue={}
         self.seen={}
         self.session={}
+        self.memory={}
         self.outside={}
         self.previous=None
         row=self.db.execute('SELECT body FROM snapshots ORDER BY id DESC LIMIT 1').fetchone()
@@ -55,13 +56,42 @@ class Store:
         self.queue=state['queue']
         self.seen=state['seen']
         self.session=state['session']
+        self.memory=state.get('memory',{})
         # Do not restore market evidence. Require a new verified quote before delivery.
         m.latest.clear()
+    def remember(self,symbol,now):
+        item=self.monitor.latest.get(symbol,{})
+        if not item.get('risk') or not item.get('timestamp',now+1)<=now<item.get('expires',0):return
+        price=item.get('price')
+        if not price or price<=0:return
+        history=self.memory.setdefault(symbol,[])
+        if history and history[-1]['time']>=item['timestamp']:return
+        changed=not history or (history[-1]['state'],history[-1]['stop'])!=(item['status'],item['risk'].get('stop'))
+        for row in history:
+            age=item['timestamp']-row['time']
+            if 'change' not in row and 300000<=age<=360000 and row['source']==item['source']:
+                row['change']=round(100*(price/row['price']-1),3)
+                row['observed']=item['timestamp']
+        if changed:
+            history.append(dict(time=item['timestamp'],state=item['status'],price=price,
+                                reason=item.get('reason','')[:200],stop=item['risk'].get('stop'),source=item['source']))
+            del history[:-256]
+
+    def recall(self,question):
+        codes=[s for s in self.memory if s in question.upper()]
+        records=sorted(((r['time'],s,r) for s in codes or self.memory for r in self.memory[s]),reverse=True)
+        lines=[]
+        for ts,s,r in records[:5]:
+            stamp=datetime.fromtimestamp(ts/1000,ZoneInfo('Europe/Istanbul')).strftime('%d.%m.%Y %H:%M')
+            outcome=f"5–6 dk fiyat değişimi %{r['change']}" if 'change' in r else 'sonuç ölçülmedi'
+            lines.append(f"{stamp} {s} {r['state']} {r['price']} TL · stop {r['stop']} · {r['reason']} · {outcome}")
+        return 'Geçmiş öneriler · işlem veya kazanç kaydı değildir\n'+'\n'.join(lines) if lines else ''
+
 
     def save(self,book=None):
         m=self.monitor
         raw=json.dumps(dict(rows=m.rows,stops=m.stops,pending=m.pending,ticks=m.ticks,
-                            sent=list(m.sent.items()),queue=self.queue,seen=self.seen,session=self.session),
+                            sent=list(m.sent.items()),queue=self.queue,seen=self.seen,session=self.session,memory=self.memory),
                        allow_nan=False,separators=(',',':')).encode()
         if self.previous==raw and book is None:return
         with self.db:

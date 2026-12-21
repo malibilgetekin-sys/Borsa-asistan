@@ -27,7 +27,17 @@ public final class Journal {
         for(int i=0;i<history.length();i++) if(id.equals(history.getJSONObject(i).getString("id")))throw new IllegalArgumentException();
         if(time<=0 || id.isEmpty() || !Numbers.finite(price) || price<0 || price>1e12 || !Numbers.finite(extra) || extra<0 || extra>1e12)throw new IllegalArgumentException();
         JSONObject event=new JSONObject().put("id",id).put("time",time).put("type",kind);
-        if(kind.equals("Nakit bakiyesi")){
+        if(kind.equals("Ekstre değeri")||kind.equals("Para yatırma")||kind.equals("Para çekme")){
+            if(price<=0||extra!=0||lots!=0)throw new IllegalArgumentException();
+            event.put("amount",price);
+            if(!kind.equals("Ekstre değeri")){
+                double delta=kind.equals("Para yatırma")?price:-price;
+                double cash=doc.getDouble("cash")+delta;
+                if(cash<0)throw new IllegalArgumentException();
+                doc.put("cash",cash);
+                event.put("delta",delta);
+            }
+        }else if(kind.equals("Nakit bakiyesi")){
             doc.put("cash",price);
             event.put("amount",price);
         }else{

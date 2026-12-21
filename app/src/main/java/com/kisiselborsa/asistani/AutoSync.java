@@ -89,7 +89,26 @@ public class AutoSync extends JobService {
             byte[] bytes=decode(remote.getString("data"));
             if(!SyncPolicy.digest(bytes).equals(rev))throw new IOException();
             JSONObject incoming=SyncPolicy.clean(new JSONObject(new String(BackupBox.process(bytes,password.toCharArray(),false),"UTF-8")));
-            String next=incoming.toString();
+            if(mode.equals("conflict")&&!raw.equals(incoming.toString())){
+                JSONObject merged;
+                try{
+                    merged=SyncPolicy.merge(new JSONObject(p.getString(scope+"groups","{}")),local,incoming);
+                }catch(Exception conflict){
+                    state.edit().putString("status","Çakışma. İki sürüm korundu, otomatik yazma durdu.").apply();
+                    return;
+                }
+                if(!raw.equals(book(p).toString())||!sealed.equals(state.getString("sealed",null)))return;
+                byte[] blob=BackupBox.process(merged.toString().getBytes("UTF-8"),password.toCharArray(),true);
+                if(blob.length>160000)throw new IOException();
+                JSONObject result=exchange(cfg,new JSONObject().put("op","store").put("base",rev)
+                    .put("data",encode(blob)).put("watch",Companion.request(merged,cfg.getInt("ticks"))));
+                rev=result.getString("revision");
+                if(!SyncPolicy.digest(blob).equals(rev))throw new IOException();
+                incoming=merged;
+                mode="receive";
+            }
+            final JSONObject accepted=incoming;
+            String next=accepted.toString();
             if(!raw.equals(next)&&!mode.equals("receive")){
                 state.edit().putString("status","Çakışma. İki sürüm korundu, otomatik yazma durdu.").apply();return;
             }
@@ -98,12 +117,12 @@ public class AutoSync extends JobService {
             FutureTask<Void> commit=new FutureTask<>(()->{
                 if(!sealed.equals(state.getString("sealed",null)))return null;
                 if(!raw.equals(book(p).toString()))throw new IOException();
-                SharedPreferences.Editor e=p.edit().putString(scope,revision).putString(scope+"hash",checksum);
+                SharedPreferences.Editor e=p.edit().putString(scope,revision).putString(scope+"hash",checksum).putString(scope+"groups",SyncPolicy.fingerprints(accepted).toString());
                 if(!next.equals(raw)){
 
-                    e.putString("items",incoming.getJSONArray("items").toString()).putString("history",incoming.getJSONArray("history").toString());
-                    for(String k:new String[]{"buyFeeRate","sellFeeRate"})e.putFloat(k,(float)incoming.getDouble(k));
-                    if(incoming.has("cash"))e.putString("cash",Double.toString(incoming.getDouble("cash")));else e.remove("cash");
+                    e.putString("items",accepted.getJSONArray("items").toString()).putString("history",accepted.getJSONArray("history").toString());
+                    for(String k:new String[]{"buyFeeRate","sellFeeRate"})e.putFloat(k,(float)accepted.getDouble(k));
+                    if(accepted.has("cash"))e.putString("cash",Double.toString(accepted.getDouble("cash")));else e.remove("cash");
                 }
                 if(!next.equals(raw))e.putLong("remoteChange",System.currentTimeMillis());
                 if(!e.commit())throw new IOException();

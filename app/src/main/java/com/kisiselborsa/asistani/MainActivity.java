@@ -73,7 +73,7 @@ public class MainActivity extends Activity {
         root.setPadding(dp(18),dp(18),dp(18),dp(24));
         root.setBackgroundColor(0xFFF5F7F6); scroll.addView(root);
         root.addView(text("Mehmet Ali BIST Intelligence",24,true));
-        root.addView(text("Portföy ve gecikmeli piyasa verisi · 1.9 · Kural tabanlı analiz",14,false));
+        root.addView(text("Portföy ve gecikmeli piyasa verisi · 2.0 · Kural tabanlı analiz",14,false));
         summary=text("",16,true); summary.setPadding(dp(12),dp(12),dp(12),dp(12));
         summary.setBackgroundColor(0xFFE2EEE8); root.addView(summary);
         dataStatus=text(buildSavedDataStatus(),13,false);
@@ -516,7 +516,7 @@ public class MainActivity extends Activity {
         LinearLayout f=column();
         Spinner type=new Spinner(this);
         type.setAdapter(new ArrayAdapter<String>(this,android.R.layout.simple_spinner_dropdown_item,
-            new String[]{"Alış","Satış","Temettü","Nakit bakiyesi","Bakiye düzeltmesi"}));
+            new String[]{"Alış","Satış","Temettü","Nakit bakiyesi","Bakiye düzeltmesi","Para yatırma","Para çekme","Ekstre değeri"}));
         f.addView(text("Yalnız gerçekleşmiş hareketler. Emir gönderilmez. Nakit için sadece tutarı girin. Düzeltme lot ve ortalamayı değiştirir. Vergi ve diğer masrafları toplam TL girin.",14,false));
         f.addView(type);
         EditText symbol=field("Hisse",InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS);
@@ -530,7 +530,7 @@ public class MainActivity extends Activity {
         f.addView(button("Hareketi incele",()->{
             try{
                 String kind=type.getSelectedItem().toString();
-                boolean cash=kind.equals("Nakit bakiyesi");
+                boolean cash=kind.equals("Nakit bakiyesi")||kind.startsWith("Para ")||kind.equals("Ekstre değeri");
                 if(cash && (symbol.length()+quantity.length()+extra.length()>0))throw new IllegalArgumentException();
                 JSONObject before=localBook();
                 double levy=tax.length()==0?0:Journal.withholding(kind,Long.parseLong(quantity.getText().toString()),number(unit.getText().toString()),number(tax.getText().toString()));
@@ -548,7 +548,30 @@ public class MainActivity extends Activity {
                     }).show();
             }catch(Exception ex){notice("Kod, lot, tutar ve kullanılabilir bakiyeyi kontrol edin.");}
         }));
-        try{f.addView(text(Journal.overview(localBook()),15,false));}catch(Exception e){notice("Geçmiş okunamadı.");}
+        try{f.addView(text(Performance.report(localBook())+"\nEkstre için nakit dahil toplam değeri girin. Tarih kayıt anıdır. Para hareketlerini ayrıca kaydedin.",15,false));f.addView(text(Journal.overview(localBook()),15,false));}catch(Exception e){notice("Geçmiş okunamadı.");}
+        f.addView(button("Ekstreyle doğruladığım sermaye işlemi",()->{
+            LinearLayout panel=new LinearLayout(this);panel.setOrientation(LinearLayout.VERTICAL);
+            Spinner action=new Spinner(this);
+            action.setAdapter(new ArrayAdapter<String>(this,android.R.layout.simple_spinner_dropdown_item,new String[]{"Bedelsiz","Bedelli","Bölünme","Birleşme","Kod değişimi"}));
+            panel.addView(action);
+            EditText ref=field("Benzersiz olay no · kişisel bilgi girmeyin",1),src=field("Önceki kod",1),dst=field("Son kod",1),qty=field("Son toplam lot",2),debit=field("Bedelli için ödenen toplam TL",numeric);
+            for(EditText input:new EditText[]{ref,src,dst,qty,debit})panel.addView(input);
+            new AlertDialog.Builder(this).setTitle("Kesirsiz, tek hisse dönüşümü").setView(panel).setNegativeButton("İptal",null).setPositiveButton("İncele",(x,y)->{
+                try{
+                    JSONObject before=localBook(),after=Capital.apply(before,ref.getText().toString().trim(),action.getSelectedItem().toString(),
+                        src.getText().toString().trim().toUpperCase(Locale.ROOT),dst.getText().toString().trim().toUpperCase(Locale.ROOT),
+                        Long.parseLong(qty.getText().toString()),debit.length()==0?0:number(debit.getText().toString()),System.currentTimeMillis());
+                    new AlertDialog.Builder(this).setTitle("Ekstre ve duyuruyla doğruladınız mı?")
+                        .setMessage(Journal.overview(after).split("\n\n",3)[1]+"\nOtomatik resmî kontrol yok.").setNegativeButton("İptal",null)
+                        .setPositiveButton("Doğruladım, kaydet",(a,b)->{
+                            try{
+                                if(!before.toString().equals(localBook().toString()))throw new IllegalStateException();
+                                storeBook(after);
+                            }catch(Exception e){notice("Portföy değişti veya kayıt yapılamadı.");}
+                        }).show();
+                }catch(Exception e){notice("Olay no, bakiye, kod ve lotları kontrol edin. Mükerrer olaylar engellenir.");}
+            }).show();
+        }));
         showForm("İşlem geçmişi ve nakit",f);
     }
     private void assistant(){

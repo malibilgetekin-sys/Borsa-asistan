@@ -34,3 +34,36 @@ class Availability:
                 state = 'CONNECTED' if connected else 'DISCONNECTED'
                 session = reported
         return dict(connection=state, session=session, provider_connected=state=='CONNECTED')
+
+
+def phase(now, symbol=None):
+    """Local normalized schedule, pinned by operator after checking the BIST bulletin."""
+    import hashlib
+    import json
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+    from pathlib import Path
+    path=os.getenv('BIST_CALENDAR')
+    if not path:return 'UNCONFIGURED'
+    try:
+        raw=Path(path).read_bytes()
+        if hashlib.sha256(raw).hexdigest()!=os.getenv('BIST_CALENDAR_SHA256'):return 'UNKNOWN'
+        doc=json.loads(raw)
+        if not re.fullmatch(r'https://(?:www\.)?borsaistanbul\.com/[^\s]+',doc['source']):return 'UNKNOWN'
+        if not doc['issued_ms']<=now<doc['expires_ms']:return 'UNKNOWN'
+        date=datetime.fromtimestamp(now/1000,ZoneInfo('Europe/Istanbul'))
+        day=doc['days'][date.date().isoformat()]
+        at=date.hour*60+date.minute
+        result='CLOSED'
+        previous=0
+        for start,end,name in day['windows']:
+            if (type(start)!=int or type(end)!=int or not previous<=start<end<=1440
+                    or name not in ('OPENING','OPEN','CLOSING','HALTED','RESTRICTED')):return 'UNKNOWN'
+            previous=end
+            if start<=at<end:result=name
+        for code,start,end in day['halts']:
+            if not 0<=start<end<=1440:return 'UNKNOWN'
+            if code in ('*',symbol) and start<=at<end:return 'HALTED'
+        return result
+    except (OSError,ValueError,TypeError,KeyError,RecursionError):
+        return 'UNKNOWN'
