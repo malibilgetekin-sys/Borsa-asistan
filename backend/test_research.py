@@ -45,6 +45,19 @@ class ResearchTests(unittest.TestCase):
         for value in [True,None,float('nan'),float('inf'),0,-1]:
             self.assertRaises(ValueError,self.ingest,dict(FUND,revenue=value))
 
+    def test_report_as_known_and_news_burst(self):
+        self.ingest(dict(BASE,kind='candles',bars=BARS))
+        self.assertNotIn('candles',self.data.report('ABC',NOW-1))
+        self.ingest(dict(BASE,kind='KAP',title='İşlem durdurma',event_id='K',available_ms=NOW-100))
+        for i in range(15):
+            self.ingest(dict(BASE,kind='ECONOMY',symbol='ALL',title='Faiz',event_id=str(i)))
+        result=self.data.report('ABC',NOW)
+        self.assertEqual(result['event_count'],16)
+        self.assertEqual(result['risk_headline_count'],1)
+        self.assertEqual(len(result['events']),10)
+        self.assertEqual(result['events'][-1]['event_id'],'K')
+        self.assertEqual(result['status'],'BEKLE')
+
     def test_events(self):
         event=dict(BASE,kind='KAP',title='Kayıt',event_id='1')
         self.ingest(event)

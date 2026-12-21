@@ -216,7 +216,7 @@ class Research:
             age=180*DAY if kind=='financial' else 7*DAY if kind in ('MKK','candles') else DAY
             if kind=='financial' and now-row['period_ms']>age:
                 continue
-            if not 0<=now-row.get('as_of',row['available_ms'])<=age:
+            if row['available_ms']>now or not 0<=now-row.get('as_of',row['available_ms'])<=age:
                 continue
             out[kind]=dict(row)
             if kind=='financial':
@@ -247,7 +247,13 @@ class Research:
                 latest=sorted(last.items(),key=lambda x:-x[1])[:10])
         events=(e for e in self.news if (e['symbol']==symbol or e['kind']=='ECONOMY')
                 and 0<=now-e['available_ms']<=30*DAY)
-        out['events']=[dict(x) for x in sorted(events,key=lambda e:-e['available_ms'])[:10]]
+        recent=sorted(events,key=lambda e:-e['available_ms'])
+        # Reserve space for company disclosures even during a macro news burst.
+        selected=[x for x in recent if x['kind']=='KAP'][:3]
+        selected.extend(x for x in recent if len(selected)<10 and x not in selected)
+        out['events']=[dict(x) for x in sorted(selected,key=lambda e:-e['available_ms'])]
+        out['event_count']=len(recent)
+        out['risk_headline_count']=sum('işlem riski' in e.get('topics',[]) for e in recent)
         f=out.get('financial')
         for e in out['events']:
             if (f and f['months']==12 and e.get('stage')=='signed'
@@ -256,11 +262,11 @@ class Research:
         out['research_flags']=[]
         if f and 'margin_gap' in f:
             out['research_flags'].append(f"Sektör medyanına göre marj farkı {f['margin_gap']:+.2f} puan · {len(peers)} karşılaştırma")
-        if any('işlem riski' in e.get('topics',[]) for e in out['events']):
+        if out['risk_headline_count']:
             out['research_flags'].append('Başlıkta risk terimi var. Güncel resmî durumu doğrulayın.')
         if f and f['cash_divergence']:
             out['research_flags'].append('Kâr ve nakit akışı ayrışıyor')
-        if any(e['kind']=='KAP' for e in out['events']):
+        if any(e['kind']=='KAP' for e in recent):
             out['research_flags'].append('KAP açıklamalarını inceleyin')
         if out.get('custody',{}).get('matched'):
             out['research_flags'].append('Takas değişimleri yalnız ortak kurumlar için hesaplandı')
