@@ -25,29 +25,38 @@ if sys.argv[1]=='seed':
     tap('listeyi denetle')
     tap('kontrol ettim')
     time.sleep(2)
-# 1.7 only has two numeric fields. Use distinct integers to avoid its locale bug.
-for step in range(12):
+# Make both the controls and the portfolio card visible, independent of scroll inertia.
+adb('shell','wm','size','1080x4800')
+adb('shell','wm','density','220')
+package='com.kisiselborsa.asistani.migration'
+def reopen():
+    adb('shell','am','force-stop',package)
+    adb('shell','am','start','-W','-n',package+'/com.kisiselborsa.asistani.MainActivity')
+    time.sleep(3)
+
+def controls():
     screen=list(labels())
-    fields=[(label,node) for label,node in screen if node.get('class')=='android.widget.EditText' and re.fullmatch(r'[0-9]+[.][0-9]{4}',label)]
-    if len(fields)==2 and any('komisyon oran' in label and node.get('class')=='android.widget.Button' for label,node in screen):
-        if sys.argv[1]=='seed':
-            assert [x[0] for x in fields]==['0.0000','0.0000']
-            for i,(_,node) in enumerate(fields):
-                l,t,r,b=map(int,re.findall(r'\d+',node.get('bounds')))
-                adb('shell','input','tap',str((l+r)//2),str((t+b)//2))
-                adb('shell','input','keyevent','KEYCODE_MOVE_END',*(['KEYCODE_DEL']*6))
-                adb('shell','input','text',str(i+1))
-            tap('komisyon oran')
-            time.sleep(2)
-        else:
-            assert [x[0] for x in fields]==['1.0000','2.0000'], 'Fee preferences did not survive upgrade'
-            print('PASS distinct commission preferences')
-        break
-    adb('shell','input','swipe','540','1640','540','1020','550')
-else:
-    raise AssertionError('Missing commission settings')
-for _ in range(3):
-    adb('shell','input','swipe','540','490','540','2090','260')
+    print('visible test values',[(label,node.get('bounds')) for label,node in screen
+          if 'abc' in label or 'komisyon oran' in label or node.get('class')=='android.widget.EditText'],flush=True)
+    return [(label,node) for label,node in screen if node.get('class')=='android.widget.EditText'
+            and re.fullmatch(r'[0-9]+(?:[.][0-9]+)?',label)]
+
+reopen()
+if sys.argv[1]=='seed':
+    assert [v for v,_ in controls()]==['0.0000','0.0000']
+    for i in range(2):
+        _,node=controls()[i]
+        l,t,r,b=map(int,re.findall(r'\d+',node.get('bounds')))
+        adb('shell','input','tap',str((l+r)//2),str((t+b)//2))
+        time.sleep(.4)
+        adb('shell','input','keyevent','KEYCODE_MOVE_END',*(['KEYCODE_DEL']*6))
+        adb('shell','input','text',str(i+1))
+    assert [v for v,_ in controls()]==['1','2']
+    tap('komisyon oran')
+    time.sleep(2)
+    reopen()
+assert [v for v,_ in controls()]==['1.0000','2.0000'], 'Fee preferences missing'
+print('PASS distinct commission preferences',sys.argv[1])
 for i in range(8):
     screen=list(labels())
     if any('abc' in label and '123 lot' in label for label,_ in screen):
