@@ -517,7 +517,11 @@ def run_adapter(adapter,stop,batch_size):
     def accept(record):
         if accept_record(record) is None:
             raise ValidationError("unsupported adapter event")
-    feed.supervise(adapter,accept,invalidate_stream,stop,batch_size)
+    def disconnect():
+        with _lock:
+            _availability.last=None
+            invalidate_stream()
+    feed.supervise(adapter,accept,disconnect,stop,batch_size)
 
 
 class Gateway(ThreadingHTTPServer):
@@ -795,7 +799,7 @@ class Handler(BaseHTTPRequestHandler):
             self._json(500, {"error": "internal_error"})
 
 
-def main() -> None:
+def main(decoder=None) -> None:
     os.umask(0o077)
     global _persistent
     if os.getenv("BIST_SHARE_CATALOG"):os.environ["BIST_DYNAMIC_CATALOG"]="verified"
@@ -820,11 +824,19 @@ def main() -> None:
         initial_count = len(feed.universe(int(time.time()*1000))[0])
         if not 0<initial_count<=10000 or not scan_cycle():
             raise SystemExit("İlk hisse taraması başarısız")
+    if decoder is not None:
+        if not os.getenv("BIST_SHARE_CATALOG"):
+            raise SystemExit("Doğrulanmış pay kataloğu gerekli")
+        stream=feed.LicensedStream(decoder,os.getenv("BIST_FEED_SOURCE"),int(os.environ["BIST_SUBSCRIPTION_LIMIT"]))
+        batch=int(os.environ["BIST_SUBSCRIPTION_BATCH"])
+        if not 1<=batch<=stream.limit:raise SystemExit("Abonelik sınırı geçersiz")
     httpd = Gateway((HOST, PORT), Handler)
     if os.getenv("BIST_RELEASE"):
         httpd.initial_count = initial_count
     print(f"BIST Assistant gateway listening on {HOST}:{PORT}")
     stop=threading.Event()
+    if decoder is not None:
+        threading.Thread(target=run_adapter,args=(stream,stop,batch),daemon=True).start()
     if _persistent:
         threading.Thread(target=continuity.worker,args=(stop,_persistent,_lock,(lambda text:push.Firebase()(text)) if cost_sender() else None,_availability.state),daemon=True).start()
     if os.getenv('FI_EXPORT'):

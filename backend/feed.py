@@ -57,6 +57,8 @@ def supervise(adapter, accept, invalidate, stop, batch_size, clock=time.monotoni
             symbols,_=universe(int(time.time()*1000))
             if not symbols:
                 raise ValueError('empty subscription')
+            if isinstance(adapter,LicensedStream) and len(symbols)>adapter.limit:
+                raise ValueError("insufficient universe entitlement")
             adapter.connect()
             for start in range(0,len(symbols),batch_size):
                 adapter.subscribe(symbols[start:start+batch_size])
@@ -117,3 +119,38 @@ def compare_stream(kind,payload,source,now,age):
             left,right=sorted(left,key=str),sorted(right,key=str)
         if json.dumps(left,sort_keys=True)!=json.dumps(right,sort_keys=True):return False
     return True
+
+
+class LicensedStream:
+    """Internal interface for a site-installed, read-only decoder. No wire format assumptions."""
+    paths=frozenset('/internal/v1/'+p for p in
+        ('quote','order-book','depth-parts','trade','akde','feed-status'))
+
+    def __init__(self,decoder,source,limit):
+        if not source or type(limit)!=int or limit<1:
+            raise ValueError('missing source or subscription limit')
+        self.decoder,self.source,self.limit=decoder,source,limit
+        self.active=set()
+
+    def connect(self):
+        self.active.clear()
+        self.decoder.connect()
+
+    def subscribe(self,symbols):
+        group=set(symbols)
+        if not group or len(group)!=len(symbols) or group & self.active or len(group)+len(self.active)>self.limit:
+            raise ValueError('invalid subscription')
+        self.decoder.subscribe(tuple(symbols))
+        self.active.update(group)
+
+    def read(self):
+        sequence,(path,data)=self.decoder.read()
+        if path not in self.paths or not isinstance(data,dict) or data.get('source')!=self.source:
+            raise ValueError('untrusted stream')
+        if path!='/internal/v1/feed-status' and data.get('symbol') not in self.active:
+            raise ValueError('unsubscribed symbol')
+        return sequence,(path,data)
+
+    def close(self):
+        self.active.clear()
+        self.decoder.close()
