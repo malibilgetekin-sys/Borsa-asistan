@@ -25,6 +25,29 @@ if sys.argv[1]=='seed':
     tap('listeyi denetle')
     tap('kontrol ettim')
     time.sleep(2)
+# 1.7 only has two numeric fields. Use distinct integers to avoid its locale bug.
+for step in range(12):
+    screen=list(labels())
+    fields=[(label,node) for label,node in screen if node.get('class')=='android.widget.EditText']
+    if len(fields)==2 and any('komisyon oran' in label for label,_ in screen):
+        if sys.argv[1]=='seed':
+            assert [x[0] for x in fields]==['0.0000','0.0000']
+            for i,(_,node) in enumerate(fields):
+                l,t,r,b=map(int,re.findall(r'\d+',node.get('bounds')))
+                adb('shell','input','tap',str((l+r)//2),str((t+b)//2))
+                adb('shell','input','keyevent','KEYCODE_MOVE_END',*(['KEYCODE_DEL']*6))
+                adb('shell','input','text',str(i+1))
+            tap('komisyon oran')
+            time.sleep(2)
+        else:
+            assert [x[0] for x in fields]==['1.0000','2.0000'], 'Fee preferences did not survive upgrade'
+            print('PASS distinct commission preferences')
+        break
+    adb('shell','input','swipe','540','1640','540','1020','550')
+else:
+    raise AssertionError('Missing commission settings')
+for _ in range(3):
+    adb('shell','input','swipe','540','490','540','2090','260')
 for i in range(8):
     screen=list(labels())
     if any('abc' in label and '123 lot' in label for label,_ in screen):
@@ -33,18 +56,3 @@ for i in range(8):
     adb('shell','input','swipe','540','1950','540','710','450')
 else:
     raise AssertionError('Missing synthetic holding '+sys.argv[1])
-for step in range(14):
-    visible=[s for s,_ in labels()]
-    if sys.argv[1]=='seed' and any('ikisini de' in s for s in visible) and any('komisyon oran' in s for s in visible):
-        tap('ikisini de')
-        tap('komisyon oran')
-        time.sleep(2)
-        break
-    if sys.argv[1]=='upgrade' and visible.count('0.0900')>=2:
-        print('PASS both commission preferences')
-        break
-    adb('shell','input','swipe','540','1700','540','1070','400')
-else:
-    raise AssertionError('Missing commission settings')
-for _ in range(7):
-    adb('shell','input','swipe','540','490','540','2090','220')
