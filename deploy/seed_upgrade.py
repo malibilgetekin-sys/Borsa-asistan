@@ -28,8 +28,8 @@ if sys.argv[1]=='seed':
 # 1.7 only has two numeric fields. Use distinct integers to avoid its locale bug.
 for step in range(12):
     screen=list(labels())
-    fields=[(label,node) for label,node in screen if node.get('class')=='android.widget.EditText']
-    if len(fields)==2 and any('komisyon oran' in label for label,_ in screen):
+    fields=[(label,node) for label,node in screen if node.get('class')=='android.widget.EditText' and re.fullmatch(r'[0-9]+[.][0-9]{4}',label)]
+    if len(fields)==2 and any('komisyon oran' in label and node.get('class')=='android.widget.Button' for label,node in screen):
         if sys.argv[1]=='seed':
             assert [x[0] for x in fields]==['0.0000','0.0000']
             for i,(_,node) in enumerate(fields):
