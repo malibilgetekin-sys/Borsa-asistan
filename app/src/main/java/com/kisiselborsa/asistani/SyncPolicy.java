@@ -122,4 +122,57 @@ public final class SyncPolicy {
         for(JSONObject e:extra)h.put(e);
         return out.put("items",new JSONArray(rows.values())).put("history",h);
     }
+    // Explicit review only. Do not infer order or silently drop either branch.
+    public static JSONObject reviewTrades(JSONObject base,JSONObject left,JSONObject right)throws Exception{
+        int n=base.getInt("count");
+        for(JSONObject doc:new JSONObject[]{left,right}){
+            JSONObject fp=fingerprints(doc);
+            for(String k:new String[]{"buyFeeRate","sellFeeRate"})
+                if(!fp.getString(k).equals(base.getString(k)))throw new IllegalArgumentException();
+            JSONArray h=doc.getJSONArray("history"),prefix=new JSONArray();
+            for(int i=0;i<n;i++)prefix.put(h.get(i));
+            if(n>=h.length()||!digest(prefix.toString().getBytes("UTF-8")).equals(base.getString("history")))throw new IllegalArgumentException();
+            long last=n==0?0:h.getJSONObject(n-1).getLong("time");
+            double cash=doc.getDouble("cash");
+            for(int i=h.length()-1;i>=n;i--)cash-=h.getJSONObject(i).getDouble("delta");
+            if(!digest(Double.toString(cash).getBytes("UTF-8")).equals(base.getString("cash")))throw new IllegalArgumentException();
+            Set<String> changed=new HashSet<>();
+            for(int i=n;i<h.length();i++){
+                JSONObject e=h.getJSONObject(i);
+                if(e.getLong("time")<=last||!Arrays.asList("Alış","Satış").contains(e.getString("type")))throw new IllegalArgumentException();
+                last=e.getLong("time");
+                changed.add(e.getString("code"));
+            }
+            JSONObject orig=base.getJSONObject("rows"),now=fp.getJSONObject("rows");
+            for(JSONObject rows:new JSONObject[]{orig,now}){
+                Iterator<String> keys=rows.keys();
+                while(keys.hasNext()){
+                    String k=keys.next();
+                    if(!changed.contains(k)&&!orig.optString(k).equals(now.optString(k)))throw new IllegalArgumentException();
+                }
+            }
+        }
+        JSONObject out=left,other=right;
+        if(left.getJSONArray("history").getJSONObject(n).getLong("time")>right.getJSONArray("history").getJSONObject(n).getLong("time")){
+            out=right;other=left;
+        }
+        JSONArray h=out.getJSONArray("history"),add=other.getJSONArray("history");
+        long last=h.getJSONObject(h.length()-1).getLong("time");
+        if(h.length()+add.length()-2*n>150||!out.has("cash")||!other.has("cash"))throw new IllegalArgumentException();
+        for(int i=n;i<add.length();i++){
+            JSONObject e=add.getJSONObject(i);
+            long t=e.getLong("time"),lots=e.getLong("lot");
+            double price=e.getDouble("price");
+            if(t<=last||lots<=0||lots!=e.getDouble("lot")||price<=0)throw new IllegalArgumentException();
+            String type=e.getString("type");
+            double fee=price*lots*out.optDouble(type.equals("Alış")?"buyFeeRate":"sellFeeRate",.0009);
+            double extra=e.getDouble("charges")-fee;
+            if(extra < -1e-8)throw new IllegalArgumentException();
+            out=Journal.apply(out,e.getString("id"),type,e.getString("code"),lots,price,Math.max(0,extra),t);
+            JSONArray events=out.getJSONArray("history");
+            if(Math.abs(events.getJSONObject(events.length()-1).getDouble("delta")-e.getDouble("delta"))>1e-8)throw new IllegalArgumentException();
+            last=t;
+        }
+        return clean(out);
+    }
 }

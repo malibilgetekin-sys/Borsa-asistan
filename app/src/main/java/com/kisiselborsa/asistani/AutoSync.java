@@ -58,8 +58,9 @@ public class AutoSync extends JobService {
         return new JSONObject(ScanClient.privateCall(cfg.getString("host"),cfg.getString("token"),"sync",payload.toString()));
     }
     static final class Clash {
-        final String localHash,revision,config,description;
-        Clash(String hash,String rev,String sealed,JSONObject left,JSONObject right)throws Exception{
+        final String localHash,revision,config,description,review;
+        Clash(String hash,String rev,String sealed,JSONObject left,JSONObject right,String preview)throws Exception{
+            review=preview;
             localHash=hash;revision=rev;config=sealed;
             description="Bir sürümü bütün olarak seçin. İki kopya şifreli cihaz yedeğine alınacak.\n\nTelefon\n"
                  +describe(left)+"\n\nSunucu\n"+describe(right);
@@ -78,10 +79,14 @@ public class AutoSync extends JobService {
     static volatile Clash pending;
     static void resolve(Context c,Clash shown,boolean local){
         Context app=c.getApplicationContext();
-        worker.execute(()->runSync(app,shown,local));
+        worker.execute(()->runSync(app,shown,local,false));
     }
-    static void runSync(Context c){runSync(c,null,false);}
-    private static void runSync(Context c,Clash choice,boolean useLocal){
+    static void reconcile(Context c,Clash shown){
+        Context app=c.getApplicationContext();
+        worker.execute(()->runSync(app,shown,false,true));
+    }
+    static void runSync(Context c){runSync(c,null,false,false);}
+    private static void runSync(Context c,Clash choice,boolean useLocal,boolean reconcile){
 
         SharedPreferences state=prefs(c),p=c.getSharedPreferences("portfolio",0);
         String sealed=state.getString("sealed",null);
@@ -129,11 +134,19 @@ public class AutoSync extends JobService {
                 if(choice!=null){
                     DeviceVault.protect(c,raw);
                     DeviceVault.protect(c,incoming.toString());
-                    merged=useLocal?local:incoming;
+                    if(reconcile){
+                        merged=SyncPolicy.reviewTrades(new JSONObject(p.getString(scope+"groups","{}")),local,incoming);
+                        if(!Clash.describe(merged).equals(choice.review))throw new IOException();
+                    }else merged=useLocal?local:incoming;
                 }else try{
                     merged=SyncPolicy.merge(new JSONObject(p.getString(scope+"groups","{}")),local,incoming);
                 }catch(Exception conflict){
-                    if(sealed.equals(state.getString("sealed",null)))pending=new Clash(hash,rev,sealed,local,incoming);
+                    if(sealed.equals(state.getString("sealed",null))){
+                        String preview=null;
+                        try{preview=Clash.describe(SyncPolicy.reviewTrades(new JSONObject(p.getString(scope+"groups","{}")),local,incoming));}
+                        catch(Exception ambiguous){ /* Preserve the conflict. */ }
+                        pending=new Clash(hash,rev,sealed,local,incoming,preview);
+                    }
                     state.edit().putString("status","Çakışma. İki sürüm korundu, otomatik yazma durdu.").apply();
                     return;
                 }

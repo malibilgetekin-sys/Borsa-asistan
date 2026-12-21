@@ -816,7 +816,18 @@ public class MainActivity extends Activity {
             AutoSync.Clash conflict=AutoSync.pending;
             if(conflict==null){notice("Karşılaştırılacak kayıt yok. "+AutoSync.status(this));AutoSync.request(this);return;}
             ScrollView preview=new ScrollView(this);
-            preview.addView(text(conflict.description,14,false));
+            LinearLayout choices=new LinearLayout(this);
+            choices.setOrientation(LinearLayout.VERTICAL);
+            choices.addView(text(conflict.description,14,false));
+            if(conflict.review!=null){
+                choices.addView(text("İki taraftaki hareketler birlikte uygulanırsa\n"+conflict.review,14,false));
+                choices.addView(button("İşlemleri birlikte değerlendir",()->new AlertDialog.Builder(this)
+                    .setTitle("İki kaydı da doğruladınız mı?")
+                    .setMessage("Her hareketi ekstrenizle karşılaştırın. Aynı işlemi iki cihazda farklı kaydettiyseniz birleştirmeyin. İki kopya yedeklenir.")
+                    .setNegativeButton("İptal",null)
+                    .setPositiveButton("Doğruladım, birleştir",(d,w)->AutoSync.reconcile(this,conflict)).show()));
+            }
+            preview.addView(choices);
             new AlertDialog.Builder(this).setTitle("Hangi sürüm korunacak?").setView(preview)
                 .setNeutralButton("İptal",null)
                 .setPositiveButton("Telefon",(dialog,which)->confirmResolution(conflict,true))

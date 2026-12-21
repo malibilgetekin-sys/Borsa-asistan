@@ -36,6 +36,10 @@ class Store:
         self.thresholds={}
         self.pending_archive=[]
         self.db.execute("CREATE TABLE IF NOT EXISTS decisions(id INTEGER PRIMARY KEY,body BLOB NOT NULL)")
+        self.archived_stats={}
+        for blob, in self.db.execute("SELECT body FROM decisions ORDER BY id"):
+            record=self.open(blob)
+            self.score(self.archived_stats,record['symbol'],record)
         self.outside={}
         self.previous=None
         row=self.db.execute('SELECT body FROM snapshots ORDER BY id DESC LIMIT 1').fetchone()
@@ -157,19 +161,33 @@ class Store:
                                 reason=item.get('reason','')[:200],stop=item['risk'].get('stop'),source=item['source'],target=item['risk'].get('target'),scenarios=item.get('scenarios',[]),expires=item['expires']))
             if len(history)>1024:self.pending_archive.append(history.pop(0) | {"symbol":symbol})
 
+    @staticmethod
+    def score(stats,symbol,row):
+        side={'İZLE':-1,'YENİDEN ALIM İZLE':1}.get(row['state'])
+        if not side:return
+        for minute in (5,15,60,1440):
+            key='change' if minute==5 else 'change_'+str(minute)
+            entry=stats.setdefault((symbol,minute),[0,0,0,''])
+            entry[2]+=1
+            if key not in row:continue
+            value=side*row[key]
+            entry[0]+=int(value>0)
+            entry[1]+=1
+            entry[3]=(entry[3]+('↑' if value>0 else '↓' if value<0 else '·'))[-24:]
+
     def performance(self):
-        # Directional evidence only, no simulated fills. Exclude neutral states.
-        lines=[]
+        stats={key:list(value) for key,value in getattr(self,'archived_stats',{}).items()}
+        for row in getattr(self,'pending_archive',[]):
+            self.score(stats,row['symbol'],row)
         for symbol,rows in self.memory.items():
-            results=[]
-            for r in rows:
-                side={'İZLE':-1,'YENİDEN ALIM İZLE':1}.get(r['state'])
-                if side and 'change' in r:results.append(side*r['change'])
-            if results:
-                hits=sum(x>0 for x in results)
-                graph=''.join('↑' if x>0 else '↓' if x<0 else '·' for x in results[-24:])
-                lines.append(f"{symbol} {hits}/{len(results)} · %{100*hits/len(results):.1f} {graph}")
-        return ('\n5–6 dk yön uyumu · satış ve dönüş izlemleri, işlem getirisi değildir\n'+'\n'.join(lines[:30])) if lines else ''
+            for row in rows:self.score(stats,symbol,row)
+        lines=[]
+        for (symbol,minute),(hits,count,total,graph) in sorted(stats.items()):
+            label='24 sa' if minute==1440 else f'{minute} dk'
+            rate=f'{hits}/{count} · %{100*hits/count:.1f}' if count else 'ölçüm yok'
+            lines.append(f'{symbol} {label} · {rate} · ölçülmeyen {total-count} {graph}')
+        return ('\nYön uyumu · satış ve dönüş izlemleri, işlem getirisi değildir. Son 24 ölçüm.\n'+'\n'.join(lines[:120])
+                + ('\nDiğer sonuçlar gösterilmiyor.' if len(lines)>120 else '')) if lines else ''
 
     def recall(self,question):
         codes=[s for s in self.memory if s in question.upper()]
@@ -187,7 +205,7 @@ class Store:
         raw=json.dumps(dict(rows=m.rows,stops=m.stops,pending=m.pending,ticks=m.ticks,
                             sent=list(m.sent.items()),queue=self.queue,seen=self.seen,session=self.session,memory=self.memory,nav=self.nav,thresholds=self.thresholds),
                        allow_nan=False,separators=(',',':')).encode()
-        if self.previous==raw and book is None:return
+        if self.previous==raw and book is None and not self.pending_archive:return
         with self.db:
             for decision in self.pending_archive:
                 self.db.execute("INSERT INTO decisions(body) VALUES(?)",(self.seal(json.dumps(decision,allow_nan=False).encode()),))
@@ -196,6 +214,8 @@ class Store:
             if book is not None:
                 self.db.execute('INSERT INTO revisions(body) VALUES(?)',(self.seal(json.dumps(book).encode()),))
                 self.db.execute('DELETE FROM revisions WHERE id < (SELECT MAX(id)-9 FROM revisions)')
+        for record in self.pending_archive:
+            self.score(self.archived_stats,record['symbol'],record)
         self.pending_archive.clear()
         self.previous=raw
         if book is not None:self.book=book
