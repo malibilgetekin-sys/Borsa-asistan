@@ -21,7 +21,7 @@ class History(unittest.TestCase):
             s.db.close()
 
     def test_elapsed_not_accelerated(self):
-        spec=importlib.util.spec_from_file_location('soak_report',Path(__file__).resolve().parents[1]/'deploy/soak_report.py')
+        spec=importlib.util.spec_from_file_location('soak_report',Path(__file__).with_name('soak_report.py'))
         mod=importlib.util.module_from_spec(spec)
         spec.loader.exec_module(mod)
         def point(t):return json.dumps(dict(events=t//10+1,elapsed=t,cpu=1,peak_kib=1,bytes=1,local_ms=1,complete=t>=86400)).encode()

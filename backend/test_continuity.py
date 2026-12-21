@@ -88,14 +88,16 @@ class Persistent(unittest.TestCase):
 
     def test_model(self):
         self.write()
-        with patch.dict(os.environ,BIST_LOCAL_OLLAMA='fixture'),patch('explain.http.client.HTTPConnection') as client:
+        with patch.dict(os.environ,BIST_LOCAL_OLLAMA='fixture',BIST_MODEL_SHA256='a'*64),patch('explain.http.client.HTTPConnection') as client:
             res=client.return_value.getresponse.return_value
             res.status=200
-            res.read.return_value=json.dumps(dict(response='{"ids":[0],"fake":"BUY"}')).encode()
+            tags=json.dumps(dict(models=[dict(name='fixture',digest='a'*64)])).encode()
+            answer=json.dumps(dict(done=True,model='fixture',response='{"ids":[0],"fake":"BUY"}')).encode()
+            res.read.side_effect=[tags,answer,tags,b'{}']
             result=explain.answer('ABC',self.m,'',self.now)
             self.assertTrue(result['model'])
             self.assertNotIn('BUY',result['text'])
-            res.read.return_value=b'{}'
+
             self.assertFalse(explain.answer('ABC',self.m,'',self.now)['model'])
             client.return_value.request.side_effect=TimeoutError()
             self.assertFalse(explain.answer('ABC',self.m,'',self.now)['model'])

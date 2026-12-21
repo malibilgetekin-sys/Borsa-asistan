@@ -29,25 +29,37 @@ def answer(question,monitor,summary,now):
     facts.sort(key=lambda f:f[0].split(' ')[0] not in question.upper())
     facts=facts[:32]
     model=os.getenv('BIST_LOCAL_OLLAMA','')
-    if re.search(r"qwen3.*0[.]6b",model,re.I):model=""
-    fallback=dict(model=False,text='Yerel model kullanılamıyor. Kural özeti\n'+'\n'.join(x[0] for x in facts[:6] if x[1] is None))
+    if re.search(r"qwen3.*0[._-]?6b",model,re.I):model=""
+    def current(entries):
+        stamp=time.time()*1000
+        return [text for text,expires in entries if expires is None or expires>stamp]
+    def rules():
+        return dict(model=False,text='Kural özeti · üretken model yanıtı yok\n'+'\n'.join(current(facts)[:6]))
     if not facts or not re.fullmatch('[a-zA-Z0-9._:-]{1,80}',model) or 'cloud' in model.lower() or not slot.acquire(False):
-        return fallback
+        return rules()
     conn=http.client.HTTPConnection('127.0.0.1',11434,timeout=3)
     try:
-        payload=dict(model=model,stream=False,format='json',options=dict(temperature=0,num_predict=64),
+        pin=os.getenv('BIST_MODEL_SHA256','')
+        if not re.fullmatch('[a-f0-9]{64}',pin):return rules()
+        conn.request('GET','/api/tags')
+        tags=conn.getresponse()
+        if tags.status!=200 or not any(m.get('name')==model and m.get('digest')==pin for m in json.loads(tags.read(1048576))['models']):
+            return rules()
+        payload=dict(model=model,stream=False,think=False,format='json',options=dict(temperature=0,num_predict=64),
                      prompt='Soruyla ilgili en fazla 5 kanıtın sıfırdan başlayan indislerini {"ids":[0]} şeklinde seç. '+
                      json.dumps(dict(question=question,evidence=[x[0] for x in facts]),ensure_ascii=False))
         conn.request('POST','/api/generate',json.dumps(payload),{'Content-Type':'application/json'})
         response=conn.getresponse()
-        if response.status!=200:return fallback
-        ids=json.loads(json.loads(response.read(32768))['response'])['ids']
+        if response.status!=200:return rules()
+        output=json.loads(response.read(32768))
+        if output.get('done') is not True or output.get('model')!=model:return rules()
+        ids=json.loads(output['response'])['ids']
         if not isinstance(ids,list) or not 1<=len(ids)<=5 or not all(type(i)==int and 0<=i<len(facts) for i in ids):
-            return fallback
+            return rules()
         valid=[facts[i][0] for i in dict.fromkeys(ids) if facts[i][1] is None or facts[i][1]>time.time()*1000]
-        return dict(model=True,text='Modelin seçtiği kayıtlar\n'+'\n'.join(valid)) if valid else fallback
+        return dict(model=True,text='Modelin seçtiği kayıtlar\n'+'\n'.join(valid)) if valid else rules()
     except Exception:
-        return fallback
+        return rules()
     finally:
         conn.close()
         slot.release()
