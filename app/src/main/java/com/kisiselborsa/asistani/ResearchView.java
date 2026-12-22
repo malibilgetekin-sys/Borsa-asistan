@@ -105,6 +105,14 @@ public final class ResearchView {
             if(snap!=null && "UNVERIFIED".equals(snap.optString("status")))
                 b.append("\nForInvest arşivi · gecikme bilinmiyor · ").append(date(snap.getLong("exchange_ts_ms")))
                  .append("\nSon fiyat ").append(amount(snap.getDouble("last"))).append(" · Hacim ").append(amount(snap.getDouble("volume")));
+            JSONObject flow=data.optJSONObject("active_flow");
+            if(flow!=null && "UNVERIFIED".equals(flow.optString("status"))){
+                b.append("\nAktif işlemler · ").append(flow.getInt("minutes")).append(" dk · ").append(flow.getString("unit"))
+                 .append(" · ").append(date(flow.getLong("exchange_ts_ms")))
+                 .append("\nAlış ").append(amount(flow.getDouble("buy"))).append(" · Satış ").append(amount(flow.getDouble("sell")))
+                 .append(" · Net ").append(amount(flow.getDouble("net")))
+                 .append("\nGecikme doğrulanmadı. Bu özet kademe veya AKDE sağlamaz. Sinyale katılmadı.");
+            }
             if(data.has("unverified_statement")) b.append("\nFinansal rapor doğrulama bekliyor. Puanlamaya alınmadı.");
             JSONObject reentry=data.optJSONObject("reentry");
             if(verified && reentry!=null && reentry.optBoolean("eligible"))

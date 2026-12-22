@@ -45,6 +45,25 @@ class MetadataCase(unittest.TestCase):
     tearDown=http.GatewayHTTPTests.tearDown
     request=http.GatewayHTTPTests.request
 
+    def test_flow_http(self):
+        from test_paired_flow import sample,FIELDS
+        with tempfile.TemporaryDirectory() as d,patch.dict(os.environ,BIST_SYMBOLS='ABC',BIST_EXPECTED_COUNT='1',FI_EXPORT=d+'/data'),patch.multiple(server,_published={},_fi_snapshots={},_fi_previews={},_collector=forinvest.Collector()):
+            from datetime import datetime,timezone
+            date=datetime.now(timezone.utc).isoformat()
+            now=time.time_ns()//1000000
+            q,f=sample(['ABC'])
+            q[0]['DateTime']=f[0]['t']=date
+            snapshots=forinvest.paired(q,f,FIELDS,now)
+            Path(d+'/data').write_text(json.dumps(dict(updated_ms=now,rows=[],pending=[],rejected=0,snapshots=snapshots)))
+            server.load_export()
+            status,result=self.request('GET','/v1/research/ABC','client-test')
+            self.assertEqual(status,200)
+            self.assertEqual(result['active_flow']['net'],20)
+            self.assertFalse(result['provider_verified'])
+            self.assertEqual(result['status'],'BEKLE')
+            self.assertNotIn('ABC',server._quotes)
+            self.assertNotIn('ABC',server._books)
+
     def test_pending36(self):
         with tempfile.TemporaryDirectory() as d,patch.dict('os.environ',BIST_SYMBOLS=','.join('S'+str(i) for i in range(576)),FI_EXPORT=d+'/raw'),patch.multiple(server,_published={},_fi_snapshots={},_fi_previews={},_collector=forinvest.Collector()):
             pending=['S'+str(i) for i in range(36)]

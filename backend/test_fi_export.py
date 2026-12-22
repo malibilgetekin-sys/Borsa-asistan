@@ -40,6 +40,15 @@ class ExportTest(unittest.TestCase):
         self.assertNotIn('PRIVATE_AUTH_MARKER',self.dest.read_text())
         return json.loads(self.dest.read_text())
 
+    def test_private_pair_projection(self):
+        from test_paired_flow import sample,FIELDS
+        q,f=sample(['ABC'])
+        f[0]['secret']='PRIVATE_AUTH_MARKER'
+        (self.base/'flow-profile.json').write_text(json.dumps(dict(fields=FIELDS)))
+        (self.raw/'market.json').write_text(json.dumps(dict(result=q)))
+        (self.raw/'flow.json').write_text(json.dumps(dict(result=f)))
+        self.assertEqual(self.publish()['snapshots']['ABC']['active']['buy'],60)
+
     def test_normalization(self):
         (self.raw/'ABC.takas.json').write_text(json.dumps(dict(kind='takas',source='FORINVEST',data=CUST,observed_ms=NOW)))
         self.assertEqual([r['kind'] for r in self.publish()['rows']],['financial','custody'])

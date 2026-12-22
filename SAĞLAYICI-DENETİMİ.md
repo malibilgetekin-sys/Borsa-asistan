@@ -41,3 +41,34 @@ Yerel Türkçe adayları arasında Qwen3 4B ve Gemma 3 4B çok dilli modeller, d
 ### Deneyler
 
 deploy/load_test.py dört seçenekte 576 sentetik pay ve seçenek başına 18432 olayla geçti. deploy/ocr_benchmark.py testinde ikinci okuma ile 10, 15, 20 satır beklenen fiyat ve lotlarla eşleşti. 25 satır güven kontrolünden geçmedi. Bu deneme yerel Tesseract ve Pillow kullanır. Android cihaz OCR testi değildir.
+
+## ForInvest fiyat ve aktif işlem özeti
+
+Kullanıcının ChatGPT kanalında EFOR ve KTLEV ile başarılı denemesi sunucu OAuth kapsamını doğrulamaz. Geliştirme ortamında ForInvest MCP bağlantısı sağlanmadı. Sunucuya yükleme yapılmadı.
+
+Önceki üç araçlık listeye marketData ve supplyDemandLastMinutes için salt okunur çağrı izni eklendi. backend/fi_export.py özel dışa aktarma işçisi varsayılan olarak yeni ağ çağrısı yapmaz. Mevcut market.json korunur. İsteğe bağlı research_raw/flow.json aynı özel dizinde result dizisi içerir. Ham yanıtları veya erişim bilgilerini ağ geçidine göndermeyin.
+
+Gerçek araç sözleşmesi doğrulanınca yöneticinin özel dizininde flow-profile.json kullanılabilir. Aşağıdaki adlar uygulama ayarlarıdır. Sağlayıcı argümanları oldukları varsayılmamalıdır.
+
+- symbols bir defada yetkilendirilmiş kodların listesi.
+- Her araç adı altındaki symbol_argument gerçek araç şemasındaki sembol alanı, arguments diğer doğrulanmış parametreler.
+- fields altındaki symbol, timestamp, buy, sell değerleri yanıtın gerçek sütun adları. unit yalnız LOT veya TRY, minutes doğrulanmış pencerenin uzunluğu. Bir sembol için tek satır, zaman dilimli ISO tarih ve negatif olmayan sayılar beklenir. Çoklu zaman dilimi satırları otomatik toplanmaz.
+- marketData için mevcut Code, DateTime, Last ve TotalVolume izdüşümü korunur. Hacmin lot veya parasal değer olduğu doğrulanmadan birim atanmaz.
+
+Yalnız özel işçide FI_PAIRED_READ=1 ve mevcut FI_TOKEN_FILE tanımlandığında her aktarımda araç keşfi ve en fazla iki veri çağrısı çalışır. Önceden kota, lisans, takvim ve maliyet teyidi gerekir. Yeni abonelik açılmaz. Hata halinde bu turdaki eşleşme kullanılamaz. HTTP 429 aynı turda tekrar denenmez. Dış zamanlayıcı Retry-After süresini gözetmelidir. OAuth yenileme mevcut yetkili servise aittir.
+
+Yetkili /v1/status yanıtında research.flow_metrics altında istek süresi, istenen ve dönen adetler, eşleşme sayısı, varsa şema üst sınırı ve sayısal kota başlıkları bulunur. En eski kayıt yaşı ağ gecikmesi değildir. /v1/research/{kod} içindeki active_flow net değeri alış eksi satış, dengesizlik yüzdesi 100 × net / toplamdır. Toplam sıfırken oran tanımsızdır. Zaman farkı bir saniyeyi aşarsa birlikte yorumlanmaz. Bu özet emir defteri, AKDE, AKD, Matriks IQ veya gecikmesiz yayın kanıtı sağlamaz. Sinyal ve stop üretiminden ayrıdır.
+
+### Kontrollü performans
+
+deploy/fi_capacity.py ile yüz tekrarlı sentetik, bellekte eşleştirme testi. Ağ ve sunucu kotası ölçülmedi.
+
+| Kod sayısı | Medyan ms | p95 ms |
+|---:|---:|---:|
+|2|0,0107|0,2258|
+|10|0,0421|0,9350|
+|50|0,2257|2,1710|
+|100|0,5385|4,0805|
+|576|5,8458|11,1734|
+
+Model bağlantı göstergesi son 60 saniyede kurulu model özetiyle doğrulanmış bir kanıt seçimini ifade eder. Sürekli erişim garantisi vermez. Bildirim testi eski gönderim onayının güncellenen kritik alarmı silmemesini sınar. Gerçek Firebase teslimatı ve gerçek model yanıtı doğrulanmadı.

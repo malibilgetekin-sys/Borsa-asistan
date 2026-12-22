@@ -254,8 +254,14 @@ class Store:
         if expires<=now or self.seen.get(key,0)>now:return
         if key in self.queue:
             if symbol:
-                self.queue[key].update(text=text,expires=expires,status=status,stamp=self.monitor.latest.get(symbol,{}).get('timestamp'))
+                job=self.queue[key]
+                if (job['text'],job['status'])!=(text,status):
+                    job.update(due=now,attempt=0,priority=priority)
+                job.update(text=text,expires=expires,status=status,stamp=self.monitor.latest.get(symbol,{}).get('timestamp'))
             return
+        if len(self.queue)>=256:
+            for stale in [k for k,v in self.queue.items() if v['expires']<=now]:
+                del self.queue[stale]
         if len(self.queue)>=256:
             worst=max(self.queue,key=lambda k:self.queue[k]['priority'])
             if self.queue[worst]['priority']<=priority:return
@@ -304,9 +310,9 @@ class Store:
             return key,job['text']
         self.save()
 
-    def ack(self,key,success,now):
+    def ack(self,key,success,now,delivery=None):
         job=self.queue.get(key)
-        if not job:return
+        if not job or (delivery is not None and delivery!=job):return
         if success:
             if key.startswith("user:") and key[5:] in self.thresholds:self.thresholds[key[5:]]["sent"]=True
             self.seen[key]=max(job['expires'],now+600000)
@@ -355,6 +361,7 @@ def worker(stop,store,lock,send,state):
                 store.archive_value(now)
                 store.phase(state(now),now,send is not None)
                 task=store.take(now) if send else None
+                if task:delivery=store.queue[task[0]].copy()
             if not task:continue
             key,text=task
             try:
@@ -362,7 +369,7 @@ def worker(stop,store,lock,send,state):
                 success=True
             except Exception:
                 success=False
-            with lock:store.ack(key,success,time.time_ns()//1000000)
+            with lock:store.ack(key,success,time.time_ns()//1000000,delivery)
         except Exception:
             print('İzleme deposu kontrol edilemedi',flush=True)
             stop.wait(5)

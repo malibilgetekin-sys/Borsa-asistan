@@ -143,11 +143,18 @@ def raw_record(record,symbol,meta):
     return financial(data,symbol,record['observed_ms'],meta)
 
 
+class QuotaExceeded(ValueError):
+    def __init__(self,seconds):
+        super().__init__('MCP rate limited')
+        self.seconds=seconds
+
+
 class Client:
     def __init__(self,token):
         self.token=token
         self.session=None
         self.seq=0
+        self.quota={}
         self.request('initialize',dict(protocolVersion='2025-03-26',capabilities={},
                                       clientInfo=dict(name='bist-research',version='2.0')))
         self.request('notifications/initialized',None)
@@ -165,6 +172,12 @@ class Client:
         try:
             conn.request('POST','/mcp',json.dumps(payload),headers)
             r=conn.getresponse()
+            self.quota={}
+            for header in ('Retry-After','X-RateLimit-Limit','X-RateLimit-Remaining','X-RateLimit-Reset'):
+                raw=r.getheader(header)
+                if isinstance(raw,str) and re.fullmatch('[0-9]{1,12}',raw):
+                    self.quota[header]=int(raw)
+            if r.status==429:raise QuotaExceeded(self.quota.get('Retry-After'))
             require(200<=r.status<300)
             self.session=r.getheader('Mcp-Session-Id') or self.session
             if params is None:
@@ -213,7 +226,7 @@ class Client:
         raise ValueError('incomplete tool inventory')
 
     def read(self,name,**arguments):
-        require(name in ('news','financialStatements','brokerActivity'))
+        require(name in ('news','financialStatements','brokerActivity','marketData','supplyDemandLastMinutes'))
         value=self.request('tools/call',dict(name=name,arguments=arguments))['structuredContent']
         return value.get('result',value)
 
@@ -304,3 +317,65 @@ class Collector:
                 delay=120
                 self.status['errors']+=1
             stop.wait(delay)
+
+
+def paired(market, flow, fields, now):
+    """One reviewed flow interval per code. No inference from institution/custody data."""
+    quotes=market_snapshot(market,now)
+    require(isinstance(flow,list) and len(flow)<=10000)
+    keys=[fields[k] for k in ('symbol','timestamp','buy','sell')]
+    require(all(word(k) for k in keys) and len(set(keys))==4)
+    unit=fields['unit']
+    minutes=fields['minutes']
+    require(unit in ('TRY','LOT') and type(minutes) is int and 1<=minutes<=1440)
+    seen=set()
+    for row in flow:
+        code,date,buy,sell=(row[k] for k in keys)
+        ts=stamp(date)
+        require(code not in seen and CODE.fullmatch(code) and 0<ts<=now)
+        seen.add(code)
+        require(number(buy) and number(sell) and min(buy,sell)>=0)
+        q=quotes.get(code)
+        if q and abs(q['exchange_ts_ms']-ts)<=1000:
+            q['active']=dict(buy=buy,sell=sell,unit=unit,minutes=minutes,exchange_ts_ms=ts)
+    return quotes
+
+
+def measure(client,symbols,profile):
+    """Explicitly opted-in two-call sample. Bind argument names from reviewed tools/list."""
+    require(isinstance(symbols,list) and 1<=len(symbols)<=10000 and len(set(symbols))==len(symbols) and all(CODE.fullmatch(x) for x in symbols))
+    inventory=client.inventory()
+    requests=[]
+    for name in ('marketData','supplyDemandLastMinutes'):
+        schema=inventory[name]
+        spec=profile[name]
+        key=spec['symbol_argument']
+        args=dict(spec['arguments'])
+        require(key not in args and set(args)<=set(schema))
+        field=schema[key]
+        if field.get('type')=='array':
+            require(field.get('minItems',1)<=len(symbols)<=field.get('maxItems',len(symbols)))
+            args[key]=list(symbols)
+        else:
+            require(field.get('type')=='string' and len(symbols)==1)
+            args[key]=symbols[0]
+        requests.append((name,args,field.get("maxItems")))
+    results=[]
+    metrics={}
+    for name,args,declared in requests:
+        start=time.monotonic()
+        rows=client.read(name,**args)
+        elapsed=round((time.monotonic()-start)*1000,2)
+        require(isinstance(rows,list) and len(rows)<=len(symbols))
+        key='Code' if name=='marketData' else profile['fields']['symbol']
+        require(all(row[key] in symbols for row in rows))
+        results.append(rows)
+        metrics[name]=dict(request_ms=elapsed,returned=len(rows),
+                           advertised_max_items=declared if type(declared) is int else None,
+                           rate_headers=client.quota.copy() if isinstance(client.quota,dict) else {})
+    now=time.time_ns()//1000000
+    snapshots=paired(*results,profile['fields'],now)
+    metrics.update(requested=len(symbols),matched=sum('active' in v for v in snapshots.values()),
+                   oldest_quote_ms=max((now-v['exchange_ts_ms'] for v in snapshots.values()),default=None),
+                   oldest_flow_ms=max((now-v['active']['exchange_ts_ms'] for v in snapshots.values() if 'active' in v),default=None))
+    return snapshots,metrics

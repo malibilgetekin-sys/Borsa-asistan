@@ -11,7 +11,7 @@ import time
 
 if __name__ == '__main__':
     sys.path.insert(0, str(Path(__file__).resolve().parent))
-from forinvest import raw_record, lines, headlines, market_snapshot
+from forinvest import Client, QuotaExceeded, measure, paired, raw_record, lines, headlines, market_snapshot
 from research import Research, require, number
 
 BASE = Path('/opt/bist/forinvest-test')
@@ -114,12 +114,31 @@ def publish(base, dest, gid):
     now = time.time_ns()//1000000
     result = dict(updated_ms=now, rows=[], pending=[], previews={}, metadata={}, rejected=0)
     result['snapshots'] = {}
-    try:
-        result['snapshots'] = market_snapshot(read_json(raw/'market.json')['result'],now)
-    except FileNotFoundError:
-        pass
-    except (ValueError,KeyError,TypeError,AttributeError,OSError,ArithmeticError,RecursionError):
-        result['rejected'] += 1
+    # Opt-in only. Keep the token and unfiltered MCP payloads inside the private worker.
+    profile=base/'flow-profile.json'
+    if os.getenv('FI_PAIRED_READ')=='1':
+        try:
+            spec=read_json(profile)
+            token=read_json(Path(os.environ['FI_TOKEN_FILE']))['access_token']
+            require(isinstance(token,str) and token)
+            result['snapshots'],result['flow_metrics']=measure(Client(token),spec['symbols'],spec)
+            result['updated_ms']=time.time_ns()//1000000
+        except QuotaExceeded as exc:
+            result['rejected']+=1
+            result['flow_metrics']={'unavailable':True,'http_status':429,'retry_after_seconds':exc.seconds}
+        except Exception:
+            result['rejected']+=1
+            result['flow_metrics']={'unavailable':True}
+    else:
+        try:
+            market=read_json(raw/'market.json')['result']
+            result['snapshots']=market_snapshot(market,now)
+            if (raw/'flow.json').exists():
+                result['snapshots']=paired(market,read_json(raw/'flow.json')['result'],read_json(profile)['fields'],now)
+        except FileNotFoundError:
+            if result['snapshots']:result['rejected']+=1
+        except (ValueError,KeyError,TypeError,AttributeError,OSError,ArithmeticError,RecursionError):
+            result['rejected'] += 1
     result['rejected_financial']=[]
     result['events'] = []
     for channel in ('KAP','FRKS'):

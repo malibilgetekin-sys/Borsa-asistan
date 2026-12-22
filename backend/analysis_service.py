@@ -124,8 +124,19 @@ class AnalysisService:
                                 sign*x['pressure_score'],x['symbol']))[:limit]
         return result
 
-    def report(self, symbol, quotes, books, trades, now, age):
+    def report(self, symbol, quotes, books, trades, now, age, snapshot=None):
         out=self.data.report(symbol,now)
+        if snapshot and snapshot.get('status')=='UNVERIFIED' and snapshot.get('source')=='FORINVEST':
+            elapsed=now-snapshot['exchange_ts_ms']
+            if 0<=elapsed<=604800000:
+                out['forinvest_snapshot']=dict(snapshot,age_ms=elapsed)
+                flow=snapshot.get('active')
+                if flow and 0<=now-flow['exchange_ts_ms']<=604800000 and abs(flow['exchange_ts_ms']-snapshot['exchange_ts_ms'])<=1000:
+                    buy,sell=flow['buy'],flow['sell']
+                    total=buy+sell
+                    out['active_flow']=dict(flow,net=buy-sell,
+                        imbalance_pct=round(100*(buy-sell)/total,2) if total else None,
+                        source='FORINVEST',status='UNVERIFIED',signal_allowed=False)
         quote=quotes.get(symbol)
         ctx=self.evidence(symbol,quote,now,age)
         pressure=rank(quotes,books,trades,now,age,[symbol])

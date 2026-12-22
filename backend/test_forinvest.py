@@ -82,6 +82,11 @@ class Forinvest(unittest.TestCase):
         response.read.side_effect=[b'{"id":1,"result":{}}',b'{"id":3,"result":{"structuredContent":{"result":[]}}}']
         client=fi.Client('local-test')
         self.assertEqual(client.read('news',source='KAP'),[])
+        response.status=429
+        response.getheader.side_effect=lambda k:'60' if k=='Retry-After' else None
+        with self.assertRaises(fi.QuotaExceeded) as error:
+            client.read('marketData')
+        self.assertEqual(error.exception.seconds,60)
         response.status=401
         self.assertRaises(ValueError,client.read,'news')
 

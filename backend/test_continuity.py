@@ -79,6 +79,17 @@ class Persistent(unittest.TestCase):
         self.s.enqueue('near','risk',now+3000,now+602)
         self.assertFalse(self.s.queue)
 
+    def test_late_delivery_cannot_consume_new_alarm(self):
+        now=self.now
+        self.m.latest['ABC']=dict(status='NEAR_STOP',expires=now+3000)
+        self.s.enqueue('a','old',now+3000,now,0,'ABC','NEAR_STOP')
+        self.assertEqual(self.s.take(now),('a','old'))
+        delivery=self.s.queue['a'].copy()
+        self.m.latest['ABC']['status']='STOP'
+        self.s.enqueue('a','critical',now+3000,now+1,0,'ABC','STOP')
+        self.s.ack('a',True,now+2,delivery)
+        self.assertEqual(self.s.take(now+3),('a','critical'))
+
     def test_phases(self):
         self.write()
         for i,(connection,phase) in enumerate([('CONNECTED','CLOSED'),('CONNECTED','OPEN'),('TIMEOUT','UNKNOWN'),('CONNECTED','OPEN'),('CONNECTED','CLOSED')]):
@@ -96,9 +107,11 @@ class Persistent(unittest.TestCase):
             res.read.side_effect=[tags,answer,tags,b'{}']
             result=explain.answer('ABC',self.m,'',self.now)
             self.assertTrue(result['model'])
+            self.assertTrue(explain.recently_verified())
             self.assertNotIn('BUY',result['text'])
 
             self.assertFalse(explain.answer('ABC',self.m,'',self.now)['model'])
+            self.assertFalse(explain.recently_verified())
             client.return_value.request.side_effect=TimeoutError()
             self.assertFalse(explain.answer('ABC',self.m,'',self.now)['model'])
 

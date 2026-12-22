@@ -495,7 +495,7 @@ def load_export():
             custody=sum(k[1]=='custody' for k in _published),
             metadata_fields={key:sum(key in v.get('required',[]) for v in _fi_previews.values())
                              for key in ('currency','unit','calendar_ytd','sector','format')},
-            export_ms=data['updated_ms'], export_ok=True)
+            flow_metrics=data.get('flow_metrics',{}),export_ms=data['updated_ms'], export_ok=True)
 
 
 def follow_export(stop):
@@ -510,7 +510,7 @@ def follow_export(stop):
                 _published.clear()
                 _fi_previews.clear()
                 _fi_snapshots.clear()
-                _collector.status.update(accepted=0, financial=0, custody=0, pending_fields={}, financial_missing=None, financial_rejected=None, metadata_fields={}, metadata_pending=0, export_ok=False)
+                _collector.status.update(accepted=0, financial=0, custody=0, pending_fields={}, financial_missing=None, financial_rejected=None, metadata_fields={}, metadata_pending=0, flow_metrics={}, export_ok=False)
                 _collector.status['errors'] += 1
 
 
@@ -610,11 +610,9 @@ class Handler(BaseHTTPRequestHandler):
         match = re.fullmatch(r"/v1/research/([A-Za-z0-9.]{2,20})", self.path)
         if match:
             with _lock:
-                result = _analysis.report(match.group(1).upper(), _quotes, _books, _trades,
-                                          int(time.time()*1000), MAX_AGE_MS)
-                snapshot=_fi_snapshots.get(match.group(1).upper())
-                if snapshot and 0<=time.time_ns()//1000000-snapshot['exchange_ts_ms']<=7*86400000:
-                    result['forinvest_snapshot']=snapshot
+                code=match.group(1).upper()
+                result = _analysis.report(code, _quotes, _books, _trades,
+                                          int(time.time()*1000), MAX_AGE_MS,_fi_snapshots.get(code))
                 if match.group(1).upper() in _fi_previews:
                     result['unverified_statement'] = _fi_previews[match.group(1).upper()]
             self._json(200, result)
@@ -658,7 +656,7 @@ class Handler(BaseHTTPRequestHandler):
                                  "quotes": len(_quotes), "order_books": len(_books),
                                  "trades_symbols": len(_trades), "counters": dict(_counters)}
             status.update(api_version=1,resources=observability.sample(),
-                          decision_engine='rules',model_connected=False,
+                          decision_engine='rules',model_connected=explain.recently_verified(),model_check_window_sec=60,
                           warning_ticks=int(os.getenv('BIST_WARN_TICKS','3')))
             self._json(200,status)
             return
@@ -716,6 +714,16 @@ class Handler(BaseHTTPRequestHandler):
                         snapshot.latest=_cost.latest.copy()
                         summary=_persistent.session.get('summary','') if _persistent else ''
                         if _persistent:summary+="\n"+_persistent.recall(data["question"])
+                        for code in snapshot.rows:
+                            if code not in data['question'].upper():continue
+                            sample=_fi_snapshots.get(code)
+                            if not sample:continue
+                            elapsed=time.time_ns()//1000000-sample['exchange_ts_ms']
+                            if not 0<=elapsed<=300000:continue
+                            summary+=f"\n{code} ForInvest arşivi · {elapsed//1000} saniye önceki veri. Gecikme doğrulanmadı. Fiyat {sample['last']}, hacim {sample['volume']}."
+                            flow=sample.get('active')
+                            if flow:
+                                summary+=f" {flow['minutes']} dk aktif alış {flow['buy']}, satış {flow['sell']} {flow['unit']}. Kademe ve AKDE bu özette yok."
                     status,reply=200,explain.answer(data['question'],snapshot,summary,time.time_ns()//1000000)
                 elif self.path=='/v1/cost' and data.get('op')=='alert':
                     if not _persistent:raise RuntimeError()

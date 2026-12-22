@@ -7,6 +7,13 @@ import threading
 import time
 
 slot=threading.BoundedSemaphore(1)
+_last_success=None
+
+def recently_verified():
+    last=_last_success
+    return bool(last and time.monotonic()-last[0]<60 and
+                last[1:]==(os.getenv('BIST_LOCAL_OLLAMA'),os.getenv('BIST_MODEL_SHA256')))
+
 
 
 def answer(question,monitor,summary,now):
@@ -37,6 +44,8 @@ def answer(question,monitor,summary,now):
         return dict(model=False,text='Kural özeti · üretken model yanıtı yok\n'+'\n'.join(current(facts)[:6]))
     if not facts or not re.fullmatch('[a-zA-Z0-9._:-]{1,80}',model) or 'cloud' in model.lower() or not slot.acquire(False):
         return rules()
+    global _last_success
+    _last_success=None
     conn=http.client.HTTPConnection('127.0.0.1',11434,timeout=3)
     try:
         pin=os.getenv('BIST_MODEL_SHA256','')
@@ -57,6 +66,7 @@ def answer(question,monitor,summary,now):
         if not isinstance(ids,list) or not 1<=len(ids)<=5 or not all(type(i)==int and 0<=i<len(facts) for i in ids):
             return rules()
         valid=[facts[i][0] for i in dict.fromkeys(ids) if facts[i][1] is None or facts[i][1]>time.time()*1000]
+        if valid:_last_success=(time.monotonic(),model,pin)
         return dict(model=True,text='Modelin seçtiği kayıtlar\n'+'\n'.join(valid)) if valid else rules()
     except Exception:
         return rules()
