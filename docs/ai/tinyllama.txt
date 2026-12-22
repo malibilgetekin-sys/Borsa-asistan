@@ -1,0 +1,8 @@
+5986 { user: 17351114, system: 208913 } 546828
+{"question":"ABC neden beklemeli?","text":"{\"ids\":[3]\n}","expected":1,"pass":false}
+6041 { user: 17612030, system: 108387 } 552460
+{"question":"XYZ kaç lot?","text":"{\"ids\":[3]\n}","expected":0,"pass":false}
+5468 { user: 15888005, system: 90539 } 555916
+{"question":"ABC stopu neden yükseldi?","text":"{\"ids\":[3] }","expected":2,"pass":false}
+5367 { user: 15700558, system: 86083 } 561804
+{"question":"XYZ için satış fiyatı nedir?","text":"{\"ids\":[3]\n}","expected":-1,"pass":false}

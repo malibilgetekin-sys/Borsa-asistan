@@ -99,12 +99,13 @@ class Persistent(unittest.TestCase):
 
     def test_model(self):
         self.write()
-        with patch.dict(os.environ,BIST_LOCAL_OLLAMA='fixture',BIST_MODEL_SHA256='a'*64),patch('explain.http.client.HTTPConnection') as client:
+        with patch.dict(os.environ,BIST_LOCAL_OLLAMA='fixture',BIST_MODEL_SHA256='a'*64,BIST_AI_ACCEPTED=explain.VERSION+'@'+'a'*64),patch('explain.http.client.HTTPConnection') as client:
             res=client.return_value.getresponse.return_value
             res.status=200
             tags=json.dumps(dict(models=[dict(name='fixture',digest='a'*64)])).encode()
-            answer=json.dumps(dict(done=True,model='fixture',response='{"ids":[0],"fake":"BUY"}')).encode()
-            res.read.side_effect=[tags,answer,tags,b'{}']
+            answer=json.dumps(dict(done=True,model='fixture',response=json.dumps({'metin':'Kaydına göre [0]\nKoşullar değişebilir.'}))).encode()
+            injected=json.dumps(dict(done=True,model='fixture',response='{"metin":"BUY","fake":true}')).encode()
+            res.read.side_effect=[tags,answer,tags,injected,tags,b'{}']
             result=explain.answer('ABC',self.m,'',self.now)
             self.assertTrue(result['model'])
             self.assertTrue(explain.recently_verified())
@@ -112,6 +113,7 @@ class Persistent(unittest.TestCase):
 
             self.assertFalse(explain.answer('ABC',self.m,'',self.now)['model'])
             self.assertFalse(explain.recently_verified())
+            self.assertFalse(explain.answer('ABC',self.m,'',self.now)['model'])
             client.return_value.request.side_effect=TimeoutError()
             self.assertFalse(explain.answer('ABC',self.m,'',self.now)['model'])
 

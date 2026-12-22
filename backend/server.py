@@ -751,22 +751,48 @@ class Handler(BaseHTTPRequestHandler):
                 data=self._body()
                 if self.path=='/v1/assistant':
                     with _lock:
+                        at=time.time_ns()//1000000
+                        question=data['question']
+                        if not isinstance(question,str) or not 1<=len(question.strip())<=320:raise ValueError()
+                        revision=_generation
                         snapshot=copy.copy(_cost)
-                        snapshot.rows=_cost.rows.copy()
-                        snapshot.latest=_cost.latest.copy()
+                        snapshot.rows=copy.deepcopy(_cost.rows)
+                        snapshot.latest=copy.deepcopy(_cost.latest)
+                        state=_availability.state(at)
+                        if not state['provider_connected'] or state['session']!='OPEN':
+                            snapshot.latest={}
+                        try:universe=set(feed.universe(at)[0])
+                        except (OSError,ValueError,KeyError):universe=set()
+                        facts=explain.context(question,at,snapshot.rows,universe,_quotes,_history,
+                              _analysis.brokers.latest if _analysis.brokers else {},_persistent,MAX_AGE_MS,state)
+                        initial_facts=facts.copy()
+                        archives={}
                         summary=_persistent.session.get('summary','') if _persistent else ''
                         if _persistent:summary+="\n"+_persistent.recall(data["question"])
-                        for code in snapshot.rows:
-                            if code not in data['question'].upper():continue
+                        requested=set(re.findall('[A-Z0-9]+',question.upper().replace('İ','I')))
+                        for code in sorted(requested & (universe|set(snapshot.rows))):
                             sample=_fi_snapshots.get(code)
                             if not sample:continue
                             elapsed=time.time_ns()//1000000-sample['exchange_ts_ms']
                             if not 0<=elapsed<=300000:continue
-                            summary+=f"\n{code} ForInvest arşivi · {elapsed//1000} saniye önceki veri. Gecikme doğrulanmadı. Fiyat {sample['last']}, hacim {sample['volume']}."
+                            archive=f"{code} ForInvest arşivi · {elapsed//1000} saniye önceki veri. Gecikme doğrulanmadı. Fiyat {sample['last']}, hacim {sample['volume']}."
                             flow=sample.get('active')
                             if flow:
-                                summary+=f" {flow['minutes']} dk aktif alış {flow['buy']}, satış {flow['sell']} {flow['unit']}. Kademe ve AKDE bu özette yok."
-                    status,reply=200,explain.answer(data['question'],snapshot,summary,time.time_ns()//1000000)
+                                archive+=f" {flow['minutes']} dk aktif alış {flow['buy']}, satış {flow['sell']} {flow['unit']}. Kademe ve AKDE bu özette yok."
+                            archives[code]=sample
+                            facts.append((archive,sample['exchange_ts_ms']+300000))
+                    status,reply=200,explain.answer(question,snapshot,summary,at,facts)
+                    with _lock:
+                        finished=time.time_ns()//1000000
+                        state_now=_availability.state(finished)
+                        changed=False
+                        if reply.get('model'):
+                            refreshed=explain.context(question,finished,snapshot.rows,universe,_quotes,_history,
+                                _analysis.brokers.latest if _analysis.brokers else {},_persistent,MAX_AGE_MS,state_now)
+                            changed=refreshed!=initial_facts or any(_fi_snapshots.get(k)!=v for k,v in archives.items())
+                        if (changed or revision!=_generation or snapshot.rows!=_cost.rows or state_now!=state
+                                or any(_cost.latest.get(k)!=v for k,v in snapshot.latest.items())):
+                            reply=dict(model=False,text='Veriler yanıt sırasında değişti. Önceki değerlendirme geçersiz.')
                 elif self.path=='/v1/cost' and data.get('op')=='alert':
                     if not _persistent:raise RuntimeError()
                     with _lock:_persistent.configure_alert(data)

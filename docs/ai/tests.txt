@@ -1,0 +1,11 @@
+test_disconnect_during_inference (test_ai_only.API.test_disconnect_during_inference) ... ok
+test_private (test_ai_only.API.test_private) ... ok
+test_model_safety (test_ai_only.Evidence.test_model_safety) ... ok
+test_plan_and_fallback (test_ai_only.Evidence.test_plan_and_fallback) ... ok
+test_scope (test_ai_only.Evidence.test_scope) ... ok
+test_model (test_continuity.Persistent.test_model) ... ok
+
+----------------------------------------------------------------------
+Ran 6 tests in 0.078s
+
+OK
