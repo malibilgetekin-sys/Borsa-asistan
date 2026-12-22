@@ -4,7 +4,7 @@ img=Image.new('L',(1200,2000),255)
 d=ImageDraw.Draw(img)
 font=ImageFont.truetype('DejaVuSansMono.ttf',48)
 for i in range(25):d.text((20,80*i),f'{1200+i}    100,{90-i}    101,{10+i}    {2300+i}',0,font)
-for n in [1,25]:
+for n in [1,10,15,20,25]:
  data=io.BytesIO()
  img.crop((0,0,1200,80*n)).save(data,'PNG')
  t=time.monotonic()

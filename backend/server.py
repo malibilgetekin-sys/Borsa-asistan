@@ -34,7 +34,7 @@ from storage import SnapshotStore
 from position_state import PositionState
 from combined_scan import scan
 from research import Research
-from depth import assemble
+from depth import assemble, required as required_depth
 from analysis_service import AnalysisService
 
 SYMBOL_RE = re.compile(r"^[A-Z0-9.]{2,20}$")
@@ -302,12 +302,12 @@ def validate_book(payload: Any) -> dict[str, Any]:
         raise ValidationError("only LIVE order books are accepted")
     exchange_ts, received_ts = _timestamps(payload)
     bids, asks = payload.get("bids"), payload.get("asks")
-    if not isinstance(bids, list) or not isinstance(asks, list) or len(bids) < 25 or len(asks) < 25:
-        raise ValidationError("both sides must contain at least 25 levels")
+    if not isinstance(bids, list) or not isinstance(asks, list) or len(bids) != required_depth() or len(asks) != required_depth():
+        raise ValidationError("both sides must match configured depth")
     def side(levels: list[Any], is_bid: bool) -> list[dict[str, float]]:
         result = []
         previous = None
-        for item in levels[:25]:
+        for item in levels:
             if not isinstance(item, dict):
                 raise ValidationError("invalid book level")
             price = _number(item.get("price"), "level price", positive=True)
@@ -373,6 +373,12 @@ def accept_record(record):
             if not payload['connected'] or payload['session']!='OPEN' or schedule.phase(time.time_ns()//1000000) not in ('OPEN','UNCONFIGURED'):
                 invalidate_stream()
             return dict(symbol=None)
+        if path=="/internal/v1/depth-parts":
+            try:
+                payload=assemble(payload)
+            except ValueError as exc:
+                raise ValidationError("incomplete or mixed depth snapshot") from exc
+            path="/internal/v1/order-book"
         if path in ("/internal/v1/quote","/internal/v1/order-book","/internal/v1/depth-parts",
                     "/internal/v1/trade","/internal/v1/akde") and os.getenv('BIST_FEED_SOURCE'):
             state = _availability.state(time.time_ns()//1000000)
@@ -417,11 +423,6 @@ def accept_record(record):
             except (KeyError, ValueError, TypeError, ArithmeticError) as exc:
                 raise ValidationError("invalid research record") from exc
         elif path in ("/internal/v1/order-book","/internal/v1/depth-parts"):
-            if path.endswith('/depth-parts'):
-                try:
-                    payload=assemble(payload)
-                except ValueError as exc:
-                    raise ValidationError("incomplete or mixed depth snapshot") from exc
             value = validate_book(payload)
             if not _store.put("book", value):
                 raise ValidationError("out-of-order order book")
@@ -692,7 +693,7 @@ class Handler(BaseHTTPRequestHandler):
                 book=result['order_book']
                 aligned=bool(quote and book and dist and quote['source']==book['source']==dist['source']
                     and max(x['exchange_ts_ms'] for x in (quote,book,dist))-min(x['exchange_ts_ms'] for x in (quote,book,dist))<=min(MAX_AGE_MS,1000))
-                result.update(observed_ms=now,provider_verified=False,akde=dist if aligned else None)
+                result.update(observed_ms=now,depth_levels=required_depth(),max_age_ms=MAX_AGE_MS,provider_verified=False,akde=dist if aligned else None)
                 for key in ('quote','order_book'):
                     if result[key]:
                         result[key]=dict(result[key],status='UNVERIFIED')
@@ -801,6 +802,7 @@ class Handler(BaseHTTPRequestHandler):
 
 def main(decoder=None) -> None:
     os.umask(0o077)
+    required_depth()
     global _persistent
     if os.getenv("BIST_SHARE_CATALOG"):os.environ["BIST_DYNAMIC_CATALOG"]="verified"
     if os.getenv('BIST_VAULT_DIR'):

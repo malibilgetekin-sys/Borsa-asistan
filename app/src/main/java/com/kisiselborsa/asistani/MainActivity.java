@@ -95,6 +95,7 @@ public class MainActivity extends Activity {
         root.addView(button("Bildirim geçmişi ve izinler",this::alertHistory));
         root.addView(button("Telefon bildirimlerini eşleştir",this::pairDialog));
         root.addView(button("Piyasa taraması · deneysel",this::scanDialog));
+        root.addView(button("Portföy derinliği · otomatik geçiş",this::depthDialog));
         root.addView(button("Risk ve lot hesabı",this::riskDialog));
         root.addView(button("Finansal tablo hesaplayıcısı",this::financialDialog));
         root.addView(button("Portföy fiyatlarını internetten güncelle", this::updateAllQuotes));
@@ -995,6 +996,7 @@ public class MainActivity extends Activity {
         if("remoteChange".equals(k)&&!isDestroyed()&&!isFinishing())recreate();
     };
     @Override protected void onPause(){
+        depthSession++;
         getSharedPreferences(PREF,0).unregisterOnSharedPreferenceChangeListener(remoteListener);
         super.onPause();
     }
@@ -1097,6 +1099,58 @@ public class MainActivity extends Activity {
         showForm(holding.optString("code")+" · Maliyet",form);
     }
 
+    private int depthSession;
+    private void depthDialog(){
+        LinearLayout f=new LinearLayout(this);
+        f.setOrientation(LinearLayout.VERTICAL);
+        EditText host=field("HTTPS sunucusu",InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_URI);
+        host.setText(getSharedPreferences("connection",0).getString("origin",""));
+        EditText key=field("İstemci anahtarı",InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        key.setSaveEnabled(false);
+        Spinner depth=new Spinner(this);
+        depth.setAdapter(new ArrayAdapter<String>(this,android.R.layout.simple_spinner_dropdown_item,new String[]{"10 kademe","15 kademe","20 kademe","25 kademe"}));
+        TextView result=text("Portföy sırasıyla gösterilir. Yalnız uygulama içi görünüm.",14,false);
+        f.addView(host);f.addView(key);f.addView(depth);
+        f.addView(button("Döngüyü başlat",()->{
+            ArrayList<String> codes=new ArrayList<>();
+            for(int i=0;i<items.length();i++){
+                String s=items.optJSONObject(i).optString("code").replaceFirst("[.]IS$","");
+                if(s.matches("[A-Z0-9.]{2,20}")&&!codes.contains(s))codes.add(s);
+            }
+            if(codes.isEmpty()||key.length()==0){result.setText("Portföy ve istemci anahtarı gerekli.");return;}
+            int session=++depthSession;
+            String origin=host.getText().toString().trim(),token=key.getText().toString();
+            key.setText("");
+            new Runnable(){
+                int index;
+                public void run(){
+                    if(session!=depthSession||!f.isShown())return;
+                    String code=codes.get(index++%codes.size());
+                    int n=10+5*depth.getSelectedItemPosition();
+                    result.setText(code+" · Veri bekleniyor");
+                    network.execute(()->{
+                        String value;
+                        try{
+                            JSONObject response=new JSONObject(ScanClient.load(origin,token,"market/"+code));
+                            value=DepthScreen.read(response,code,n,System.currentTimeMillis());
+                        }catch(Exception error){value=code+" · Güncel derinlik doğrulanamadı.";}
+                        String display=value;
+                        main.post(()->{
+                            if(session!=depthSession||!f.isShown())return;
+                            result.setText(display);
+                            main.postDelayed(this,5000);
+                        });
+                    });
+                }
+            }.run();
+        }));
+        f.addView(button("Durdur",()->{depthSession++;result.setText("Döngü durdu.");}));
+        f.addView(result);
+        ScrollView scroll=new ScrollView(this);scroll.addView(f);
+        AlertDialog dialog=new AlertDialog.Builder(this).setTitle("Portföy derinliği").setView(scroll).setNegativeButton("Kapat",null).create();
+        dialog.setOnDismissListener(d->depthSession++);
+        dialog.show();
+    }
     private void scanDialog(){
         LinearLayout form=new LinearLayout(this);
         form.setOrientation(LinearLayout.VERTICAL);

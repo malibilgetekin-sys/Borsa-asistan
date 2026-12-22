@@ -211,7 +211,8 @@ public final class ResearchView {
             String source=book.getString("source");
             b.append(symbol).append(" · ").append(source).append(" · ").append(date(book.getLong("exchange_ts_ms")));
             b.append("\nLot · Alış  |  Satış · Lot");
-            for(int i=0;i<25;i++){
+            int count=DepthScreen.check(book,data.optInt("depth_levels",25));
+            for(int i=0;i<count;i++){
                 JSONObject bid=book.getJSONArray("bids").getJSONObject(i),ask=book.getJSONArray("asks").getJSONObject(i);
                 b.append("\n").append(bid.getDouble("quantity")).append(" · ").append(amount(bid.getDouble("price")))
                     .append(" | ").append(amount(ask.getDouble("price"))).append(" · ").append(ask.getDouble("quantity"));

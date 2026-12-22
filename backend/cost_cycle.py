@@ -1,3 +1,4 @@
+import depth
 import catalog
 """Private, opt-in paper scenarios only. Never book simulated trades."""
 from decimal import Decimal
@@ -42,14 +43,14 @@ def wait(reason):
 
 def calculate(p,q,b,a,t,ctx,now,age,verified,pressure):
     if not verified or not all((q,b,a,t,ctx)) or not ctx.get('continuous'):
-        return wait('Doğrulanmış canlı fiyat, 25 kademe, AKDE veya seans eksik.')
+        return wait('Doğrulanmış canlı fiyat, seçilen derinlik, AKDE veya seans eksik.')
     stamp=q['exchange_ts_ms']
     if any(r['source']!=q['source'] or r['symbol']!=q['symbol'] or not 0<=now-r['exchange_ts_ms']<=age
            or abs(stamp-r['exchange_ts_ms'])>min(age,1500) for r in (q,b,a)):
         return wait('Akışlar eşzamanlı değil.')
     bid,ask=q['bid'],q['ask']
     levels=ctx['levels']
-    if (len(b['bids'])!=25 or len(b['asks'])!=25 or bid!=b['bids'][0]['price'] or ask!=b['asks'][0]['price']
+    if (len(b['bids'])!=depth.required() or len(b['asks'])!=depth.required() or bid!=b['bids'][0]['price'] or ask!=b['asks'][0]['price']
         or not 0<bid<ask or ask-bid>bid*.003 or not bid<=q['last']<=ask or bid not in levels or ask not in levels):
         return wait('Kademe, makas veya işlem fiyatı tutarsız.')
     atr=t['atr']
@@ -168,7 +169,7 @@ class Monitor:
             self.pending.clear()
             self.stops.clear()
         if symbol not in self.rows:return
-        result=wait('Doğrulanmış canlı fiyat, 25 kademe ve AKDE bekleniyor.')
+        result=wait('Doğrulanmış canlı fiyat, seçilen derinlik ve AKDE bekleniyor.')
         risk=None
         q,b,a=quotes.get(symbol),books.get(symbol),brokers.get(symbol)
         try:

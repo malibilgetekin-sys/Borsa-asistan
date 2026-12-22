@@ -17,12 +17,12 @@ class Acceptance(unittest.TestCase):
         self.service.evidence.return_value=self.ctx
         self.service.verify.return_value=True
 
-    def tick(self,p,buy=False,lag=0,send=None):
+    def tick(self,p,buy=False,lag=0,send=None,levels=25):
         stamp=self.now
         meta=dict(source='TEST',symbol='ABC',exchange_ts_ms=stamp)
         q=dict(meta,last=p,bid=p,ask=round(p+.1,1),volume=1000000)
-        b=dict(meta,bids=[dict(price=round(p-i*.1,1),quantity=20000) for i in range(25)],
-               asks=[dict(price=round(p+(i+1)*.1,1),quantity=20000) for i in range(25)])
+        b=dict(meta,bids=[dict(price=round(p-i*.1,1),quantity=20000) for i in range(levels)],
+               asks=[dict(price=round(p+(i+1)*.1,1),quantity=20000) for i in range(levels)])
         a=dict(meta,net=[['X',-2],['Y',1],['Z',1]] if buy else [['X',2],['Y',-1],['Z',-1]])
         a['exchange_ts_ms']-=lag
         self.service.report.return_value=dict(provider_verified=True,pressure_score=20 if buy else -20,candles=self.t)
@@ -44,6 +44,12 @@ class Acceptance(unittest.TestCase):
         self.assertEqual(self.tick(101,True)['status'],'İPTAL')
         self.assertEqual(self.tick(98.2,True)['status'],'YENİDEN ALIM İZLE')
         self.assertEqual(self.m.rows['ABC']['lot'],1000)
+
+    def test_all_depth_choices(self):
+        for n in (10,15,20,25):
+            with self.subTest(n=n),patch.dict(os.environ,BIST_DEPTH=str(n)):
+                self.assertEqual(len(self.tick(100,levels=n)['scenarios']),2)
+                self.assertEqual(self.tick(100,levels=n-1)['scenarios'],[])
 
     def test_risk(self):
         self.assertEqual(self.tick(100)['risk']['stop'],94)

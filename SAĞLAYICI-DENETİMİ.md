@@ -13,3 +13,31 @@ Sunucu için backend/server.py main(decoder) yalnız kurulum yöneticisinin sağ
 OCR deneyi yalnız izinli, kırpılmış PNG ile yerelde çalışır. Soldan sağa alış lotu, alış fiyatı, satış fiyatı, satış lotu bekler. Kimlik veya hesap içeren görüntü kullanmayın. Korunan ekranlara erişim, arka planda yakalama veya görsel bulut servisi yok. Görsel model aynı eksik kareden kayıp emirleri doğrulayamaz. Sonuçlar sinyal motoruna gönderilmez. Sentetik deneyi tekrarlamak için Pillow ve Tesseract bulunan ortamda OMP_THREAD_LIMIT=1 python3 deploy/ocr_benchmark.py çalıştırılır.
 
 Yerel model deneyi deploy/model_accept.py ile yalnız açıkça belirtilen, önceden kurulmuş Ollama etiketlerinde çalışır. Model indirmez. Altı Türkçe kanıt seçimi deneyi tam üretken dil kabulü sağlamaz. BIST_LOCAL_OLLAMA tam adı ve BIST_MODEL_SHA256 yerel model özeti eşleşmeden uygulama model yanıtı kullanmaz. Küçük başarısız model devre dışıdır. Model bulunmadığı için kaynak tüketimi ve Türkçe doğruluğu ölçülmedi.
+
+## Değişken derinlik ve erişim denetimi
+
+BIST_DEPTH sunucu başlangıcında 10, 15, 20 veya 25 olabilir. Eski kurulumlarda varsayılan 25 korunur. Seçilen sayı her iki tarafta eksiksiz gelmelidir. Daha kısa akışa kendiliğinden geçilmez. Telefon daha küçük bir görünüm seçebilir. Sunucudan fazla kademe isteyen görünüm eksikliği bildirir. Telefon ayarı sağlayıcı aboneliğini değiştirmez.
+
+Portföy derinliği ekranı yalnız açıkken kendi HTTPS ağ geçidindeki hisseler arasında dönüş yapar. Yanıttan sonra beş saniye bekler. Tek istek sıralı çalışır. Kapatma veya arka plana geçiş döngüyü geçersiz kılar. Bu yöntem sağlayıcı ekranlarını kontrol etmez. İzinli Android görüntü yakalama için MediaProjection oturumu, foreground service ve kullanıcı izni gerekir. FLAG_SECURE koruması aşılmaz. Üçüncü taraf ekranlarında işlem düğmelerine otomatik dokunulmaz.
+
+### ForInvest
+
+Kodun mcp.forinvest.com/mcp için bildirdiği MCP sürümü 2025-03-26. Client.inventory yalnız tools/list sayfalarını okur, reklamı yapılan araçları çağırmaz. Sayısal şema kısıtlarını listeler. 32 sayfa ve araç başına 256 alan yerel güvenlik sınırlarıdır. Gerçek hesapta çalıştırılmadı. Şema sınırı dakikalık kota veya veri lisansı göstermez.
+
+| Araç | İstemcinin gönderdiği parametreler |
+|---|---|
+| news | general, KAP ve isteğe bağlı FRKS, last 50 |
+| financialStatements | all, bir kod, limit 1 |
+| brokerActivity | last 20, Amount, limit 10, bir kod |
+
+FI_BATCH varsayılan 5, doğrudan istemci üst sınırı 576. Bekleme varsayılan 120 saniye, alt sınır 30 saniye. Yanıt üst sınırı 8 MiB ve bağlantı zaman aşımı 30 saniye. Varsayılan doğrudan mod her çevrimde 11 veya FRKS ile 12 araç çağrısı yapabilir. 576 sembolü bir kez gezmek en az 116 grup gerektirir. Bu yol anlık hacim, derinlik ve AKDE için doğrulanmış değildir. Gerçek zamanlayıcı ayarları ve hesap kotası bilinmiyor.
+
+### Alternatifler
+
+ForInvest, Matriks, Midas ve iDeal resmî bağlantıları bu ağdan doğrulanamadı. Her biri için sırasıyla izinli veri API’si, sağlayıcının desteklediği dışa aktarım ve kullanım izni verilmiş kırpılmış ekran görüntüsü değerlendirilebilir. Otomatik yakalama veya yeniden dağıtım izni varsayılmamalıdır. Görsel çıkarım sıra kaybını ve görünmeyen işlemleri telafi edemez.
+
+Yerel Türkçe adayları arasında Qwen3 4B ve Gemma 3 4B çok dilli modeller, daha düşük kaynak için Qwen3 1.7B bulunuyor. Gemma görsel girdi deneyleri için ayrıca değerlendirilebilir. Ağırlıklar, lisans koşulları, üretim makinesi kapasitesi ve Türkçe kabulü doğrulanmadan seçim yapılmadı.
+
+### Deneyler
+
+deploy/load_test.py dört seçenekte 576 sentetik pay ve seçenek başına 18432 olayla geçti. deploy/ocr_benchmark.py testinde ikinci okuma ile 10, 15, 20 satır beklenen fiyat ve lotlarla eşleşti. 25 satır güven kontrolünden geçmedi. Bu deneme yerel Tesseract ve Pillow kullanır. Android cihaz OCR testi değildir.

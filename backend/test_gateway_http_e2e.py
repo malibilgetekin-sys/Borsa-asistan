@@ -108,6 +108,20 @@ class ScanContract(unittest.TestCase):
         self.assertEqual(result['status'],'BEKLE')
         self.assertFalse(result['provider_verified'])
 
+    def test_depth_choice(self):
+        import os
+        for n in (10,15,20,25):
+            with self.subTest(n=n),patch.dict(os.environ,BIST_DEPTH=str(n)):
+                base=dict(symbol='ABC',source='UNIT',exchange_ts_ms=int(time.time()*1000),session='S',status='LIVE',snapshot_id=str(n))
+                def part(i,end):
+                    return dict(base,offset=i,bids=[dict(price=99-j,quantity=1) for j in range(i,end)],
+                        asks=[dict(price=100+j,quantity=1) for j in range(i,end)])
+                for size in (n-1,n+1):
+                    self.assertEqual(self.request('POST','/internal/v1/order-book','ingest-test',part(0,size))[0],422)
+                self.assertEqual(self.request('POST','/internal/v1/depth-parts','ingest-test',[part(5,n),part(0,5)])[0],202)
+                status,data=self.request('GET','/v1/market/ABC','client-test')
+                self.assertEqual((status,data['depth_levels'],len(data['order_book']['asks'])),(200,n,n))
+
     def test_join_depth(self):
         base=dict(symbol='ABC',source='UNIT',exchange_ts_ms=int(time.time()*1000),
                   session='S',status='LIVE',snapshot_id='A')

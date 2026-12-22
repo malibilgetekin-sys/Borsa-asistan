@@ -190,6 +190,28 @@ class Client:
         finally:
             conn.close()
 
+    def inventory(self):
+        """Read MCP schemas without invoking any advertised tools."""
+        cursor=None
+        seen=set()
+        tools={}
+        for page in range(32):
+            response=self.request('tools/list',{} if cursor is None else dict(cursor=cursor))
+            require(isinstance(response.get('tools'),list))
+            for spec in response['tools']:
+                name=spec['name']
+                require(isinstance(name,str) and 0<len(name)<=128 and name not in tools)
+                fields=spec['inputSchema'].get('properties',{})
+                require(isinstance(fields,dict) and len(fields)<=256)
+                tools[name]={key:{k:v for k,v in rule.items() if k in
+                    ('type','minimum','maximum','minItems','maxItems','maxLength')}
+                    for key,rule in fields.items() if isinstance(rule,dict)}
+            cursor=response.get('nextCursor')
+            if cursor is None:return tools
+            require(isinstance(cursor,str) and 0<len(cursor)<=4096 and cursor not in seen)
+            seen.add(cursor)
+        raise ValueError('incomplete tool inventory')
+
     def read(self,name,**arguments):
         require(name in ('news','financialStatements','brokerActivity'))
         value=self.request('tools/call',dict(name=name,arguments=arguments))['structuredContent']

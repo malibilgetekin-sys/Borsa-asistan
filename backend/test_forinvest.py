@@ -127,3 +127,12 @@ class Forinvest(unittest.TestCase):
                 self.assertEqual(send.call_count,2)
             finally:
                 state.close()
+
+class Inventory(unittest.TestCase):
+    def test_read_only_inventory(self):
+        c=object.__new__(fi.Client)
+        c.request=Mock(side_effect=[dict(tools=[dict(name='news',inputSchema=dict(properties=dict(last=dict(type='integer',maximum=50,example='private'))))],nextCursor='a'),dict(tools=[])])
+        self.assertEqual(c.inventory(),{'news':{'last':{'type':'integer','maximum':50}}})
+        self.assertEqual([x.args[0] for x in c.request.call_args_list],['tools/list']*2)
+        c.request=Mock(return_value=dict(tools=[],nextCursor='loop'))
+        with self.assertRaises(ValueError):c.inventory()

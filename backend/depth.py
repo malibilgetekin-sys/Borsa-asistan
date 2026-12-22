@@ -1,4 +1,14 @@
 """Join normalized parts of ONE authenticated snapshot. Never infer a sequence."""
+import os
+
+OPTIONS=(10,15,20,25)
+
+def required():
+    value=os.getenv("BIST_DEPTH","25")
+    if value not in {"10","15","20","25"}:
+        raise ValueError("BIST_DEPTH must be 10, 15, 20 or 25")
+    return int(value)
+
 def assemble(parts):
     if not isinstance(parts,list) or not 1<=len(parts)<=25:
         raise ValueError('invalid part count')
@@ -19,8 +29,8 @@ def assemble(parts):
             raise ValueError('incomplete sides')
         bids.extend(part['bids'])
         asks.extend(part['asks'])
-    if len(bids)!=25:
-        raise ValueError('expected 25 levels')
+    if len(bids)!=required():
+        raise ValueError('unexpected snapshot size')
     return dict(symbol=head.get('symbol'),source=head.get('source'),
                 exchange_ts_ms=head.get('exchange_ts_ms'),status=head.get('status'),
                 bids=bids,asks=asks)
