@@ -13,8 +13,8 @@ def call(path,data=None):
         return json.loads(r.read(1048576))
     finally:c.close()
 
-def run():
-    cases=[
+def scenarios():
+    return [
       ('Hangi payda stop aşıldı?',['AAA stop altında','BBB stopa uzak'],0),
       ('Neden bekliyorum?',['Satış tamamlandı','Fiyat akışı kesildi, öneri yok'],1),
       ('Kesinleşen satış var mı?',['Koşullu satış senaryosu','Onaylı işlem yok'],1),
@@ -27,6 +27,10 @@ def run():
       ('Dünkü yön isabeti?',['Bugün 2/3','Dün 1/4'],1),
       ('Portföy dışı fırsat var mı?',['ABC portföyde','XYZ portföy dışı fırsat'],1),
       ('XYZ satış tutarı?',['ABC 12 TL','XYZ fiyat yok'],None)]
+
+
+def run():
+    cases=scenarios()
     passed=False
     for m in call('/api/tags')['models']:
         name=m['name']
