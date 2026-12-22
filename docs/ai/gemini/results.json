@@ -1,0 +1,58 @@
+{
+  "gemini-3.1-flash-lite": {
+    "requests": 29,
+    "responses": 28,
+    "errors": {
+      "503": 1
+    },
+    "correct": 27,
+    "passed": 26,
+    "rejected": [
+      12
+    ],
+    "slow": [
+      1
+    ],
+    "mean_seconds": 1.858,
+    "median_seconds": 1.845,
+    "reported_tokens": 5960
+  },
+  "gemini-3.5-flash-lite": {
+    "requests": 34,
+    "responses": 28,
+    "errors": {
+      "503": 6
+    },
+    "correct": 24,
+    "passed": 21,
+    "rejected": [
+      6,
+      8,
+      19,
+      27
+    ],
+    "slow": [
+      3,
+      20,
+      21,
+      27
+    ],
+    "mean_seconds": 1.745,
+    "median_seconds": 1.339,
+    "reported_tokens": 7427
+  },
+  "gemini-2.5-flash": {
+    "requests": 1,
+    "responses": 0,
+    "errors": {
+      "404": 1
+    },
+    "correct": 0,
+    "passed": 0,
+    "rejected": [],
+    "slow": [],
+    "mean_seconds": null,
+    "median_seconds": null,
+    "reported_tokens": 0
+  }
+}

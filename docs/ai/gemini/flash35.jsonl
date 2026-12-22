@@ -1,0 +1,34 @@
+{"index": 1, "model": "gemini-3.5-flash-lite", "usage": {"promptTokenCount": 230, "candidatesTokenCount": 6, "totalTokenCount": 236}, "seconds": 2.62101442200003, "correct": true, "passed": true}
+{"index": 2, "model": "gemini-3.5-flash-lite", "usage": {"promptTokenCount": 233, "candidatesTokenCount": 6, "totalTokenCount": 239}, "seconds": 0.685754103000022, "correct": true, "passed": true}
+{"index": 3, "model": "gemini-3.5-flash-lite", "usage": {"promptTokenCount": 234, "candidatesTokenCount": 6, "totalTokenCount": 240}, "seconds": 3.1350725479999255, "correct": true, "passed": false}
+{"index": 4, "model": "gemini-3.5-flash-lite", "usage": {"promptTokenCount": 240, "candidatesTokenCount": 11, "totalTokenCount": 251}, "seconds": 0.79921149900008, "correct": true, "passed": true}
+{"index": 5, "model": "gemini-3.5-flash-lite", "usage": {"promptTokenCount": 228, "candidatesTokenCount": 6, "totalTokenCount": 234}, "seconds": 1.6012081209998996, "correct": true, "passed": true}
+{"index": 6, "model": "gemini-3.5-flash-lite", "usage": {"promptTokenCount": 229, "candidatesTokenCount": 6, "totalTokenCount": 235}, "seconds": 0.7161194189999378, "correct": false, "passed": false}
+{"index": 7, "model": "gemini-3.5-flash-lite", "usage": {"promptTokenCount": 239, "candidatesTokenCount": 6, "totalTokenCount": 245}, "seconds": 0.7418365920000269, "correct": true, "passed": true}
+{"index": 8, "model": "gemini-3.5-flash-lite", "usage": {"promptTokenCount": 235, "candidatesTokenCount": 9, "totalTokenCount": 244}, "seconds": 1.2948750419999442, "correct": false, "passed": false}
+{"index": 9, "model": "gemini-3.5-flash-lite", "usage": {"promptTokenCount": 228, "candidatesTokenCount": 11, "totalTokenCount": 239}, "seconds": 1.3589351619999661, "correct": true, "passed": true}
+{"index": 10, "model": "gemini-3.5-flash-lite", "usage": {"promptTokenCount": 232, "candidatesTokenCount": 15, "totalTokenCount": 247}, "seconds": 2.8588224889999765, "correct": true, "passed": true}
+{"index": 11, "model": "gemini-3.5-flash-lite", "usage": {"promptTokenCount": 236, "candidatesTokenCount": 15, "totalTokenCount": 251}, "seconds": 1.7777247840000427, "correct": true, "passed": true}
+{"index": 12, "model": "gemini-3.5-flash-lite", "usage": {"promptTokenCount": 226, "candidatesTokenCount": 5, "totalTokenCount": 231}, "seconds": 1.8813135469999906, "correct": true, "passed": true}
+{"index": 13, "http": 503, "transport": 0, "seconds": 2.218235327000002}
+{"index": 13, "model": "gemini-3.5-flash-lite", "usage": {"promptTokenCount": 241, "candidatesTokenCount": 11, "totalTokenCount": 252}, "seconds": 0.7447708579999244, "correct": true, "passed": true}
+{"index": 14, "model": "gemini-3.5-flash-lite", "usage": {"promptTokenCount": 240, "candidatesTokenCount": 6, "totalTokenCount": 246}, "seconds": 1.6420046939999793, "correct": true, "passed": true}
+{"index": 15, "model": "gemini-3.5-flash-lite", "usage": {"promptTokenCount": 236, "candidatesTokenCount": 5, "totalTokenCount": 241}, "seconds": 2.218864417999953, "correct": true, "passed": true}
+{"index": 16, "model": "gemini-3.5-flash-lite", "usage": {"promptTokenCount": 231, "candidatesTokenCount": 9, "totalTokenCount": 240}, "seconds": 0.991980093000052, "correct": true, "passed": true}
+{"index": 17, "model": "gemini-3.5-flash-lite", "usage": {"promptTokenCount": 232, "candidatesTokenCount": 6, "totalTokenCount": 238}, "seconds": 0.6804303130001017, "correct": true, "passed": true}
+{"index": 18, "model": "gemini-3.5-flash-lite", "usage": {"promptTokenCount": 237, "candidatesTokenCount": 9, "totalTokenCount": 246}, "seconds": 0.5658238930000152, "correct": true, "passed": true}
+{"index": 19, "http": 503, "transport": 0, "seconds": 1.2437206179999976}
+{"index": 19, "http": 503, "transport": 0, "seconds": 0.7154879019999498}
+{"index": 19, "model": "gemini-3.5-flash-lite", "usage": {"promptTokenCount": 251, "candidatesTokenCount": 9, "totalTokenCount": 260}, "seconds": 1.1197618420000026, "correct": false, "passed": false}
+{"index": 20, "model": "gemini-3.5-flash-lite", "usage": {"promptTokenCount": 247, "candidatesTokenCount": 19, "totalTokenCount": 266}, "seconds": 5.175320477000014, "correct": true, "passed": false}
+{"index": 21, "http": 503, "transport": 0, "seconds": 0.6299439949999623}
+{"index": 21, "model": "gemini-3.5-flash-lite", "usage": {"promptTokenCount": 239, "candidatesTokenCount": 15, "totalTokenCount": 254}, "seconds": 3.470858996000061, "correct": true, "passed": false}
+{"index": 22, "http": 503, "transport": 0, "seconds": 2.060702845999913}
+{"index": 22, "model": "gemini-3.5-flash-lite", "usage": {"promptTokenCount": 238, "candidatesTokenCount": 6, "totalTokenCount": 244}, "seconds": 2.5817268460000378, "correct": true, "passed": true}
+{"index": 23, "http": 503, "transport": 0, "seconds": 0.5295639759999631}
+{"index": 23, "model": "gemini-3.5-flash-lite", "usage": {"promptTokenCount": 245, "candidatesTokenCount": 9, "totalTokenCount": 254}, "seconds": 0.7638228349999281, "correct": true, "passed": true}
+{"index": 24, "model": "gemini-3.5-flash-lite", "usage": {"promptTokenCount": 236, "candidatesTokenCount": 9, "totalTokenCount": 245}, "seconds": 0.813141362999886, "correct": true, "passed": true}
+{"index": 25, "model": "gemini-3.5-flash-lite", "usage": {"promptTokenCount": 361, "candidatesTokenCount": 30, "totalTokenCount": 391}, "seconds": 2.585272136999947, "correct": true, "passed": true}
+{"index": 26, "model": "gemini-3.5-flash-lite", "usage": {"promptTokenCount": 358, "candidatesTokenCount": 28, "totalTokenCount": 386}, "seconds": 1.319426218999979, "correct": true, "passed": true}
+{"index": 27, "model": "gemini-3.5-flash-lite", "usage": {"promptTokenCount": 362, "candidatesTokenCount": 19, "totalTokenCount": 381}, "seconds": 3.953575613999874, "correct": false, "passed": false}
+{"index": 28, "model": "gemini-3.5-flash-lite", "usage": {"promptTokenCount": 362, "candidatesTokenCount": 29, "totalTokenCount": 391}, "seconds": 0.7482493160000558, "correct": true, "passed": true}
