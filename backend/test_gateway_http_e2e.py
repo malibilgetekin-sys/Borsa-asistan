@@ -157,3 +157,28 @@ class ScanContract(unittest.TestCase):
         self.assertFalse(result['provider_verified'])
         with patch('server.time.time',return_value=time.time()+5):
             self.assertIsNone(read()['akde'])
+
+    def test_broker_history_http(self):
+        import tempfile,continuity,cost_cycle,broker_learning
+        with tempfile.TemporaryDirectory() as d:
+            vault=continuity.Store(d,'a'*40,cost_cycle.Monitor())
+            try:
+                engine=broker_learning.Engine(vault)
+                with patch.object(server._analysis,'brokers',engine),patch.object(server._analysis,'evidence',return_value=dict(session='SESSION',continuous=True)),patch.object(server._analysis,'verify',return_value=True),patch.object(server,'_akde',{}):
+                    q=GatewayHTTPTests.quote(self)
+                    post=lambda kind,data:self.request('POST','/internal/v1/'+kind,'ingest-test',data)[0]
+                    self.assertEqual(post('quote',q),202)
+                    payload=dict(q,entries=[['BOFA',100,20],['B',0,80]],buy_try={'BOFA':9900},window_ms=60000)
+                    self.assertEqual(post('akde',dict(payload,buy_try={'B':30})),422)
+                    self.assertEqual(post('akde',payload),202)
+                    self.assertEqual(post('akde',payload),202)
+                    status,result=self.request('GET','/v1/research/THYAO','client-test')
+                    self.assertEqual(status,200)
+                    leader=result['broker_behavior']['leaders'][0]
+                    self.assertEqual((leader['code'],leader['net'],leader['buy_vwap_try']),('BOFA',80,99))
+                    self.assertFalse(result['broker_behavior']['usable'])
+                    self.assertEqual(result['status'],'BEKLE')
+                    self.assertEqual(vault.db.execute('SELECT count(*) FROM broker_memory').fetchone()[0],1)
+                    engine.invalidate()
+                    self.assertNotIn('broker_behavior',self.request('GET','/v1/research/THYAO','client-test')[1])
+            finally:vault.db.close()

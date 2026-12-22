@@ -101,6 +101,47 @@ public final class ResearchView {
                 .append(date(data.getLong("expires_ms"))).append(" · İptal koşulu ").append(data.getString("cancel_if")).append("\n");
             b.append(symbol).append(" · ").append(verified?data.getString("status"):"BEKLE")
                 .append("\n").append(verified?data.getString("reason"):data.optBoolean("pending_review")?"Pozisyon için işlem teyidi bekleniyor.":"Doğrulanmış veri yetersiz.");
+            JSONObject memory=data.optJSONObject("broker_archive");
+            if(memory!=null && "ARCHIVE".equals(memory.optString("status"))){
+                b.append("\nKurum arşivi · ").append(memory.getString("source")).append(" · ").append(date(memory.getLong("as_of_ms")))
+                 .append("\n5 dk yön isabeti ").append(memory.getInt("tested")==0?"ölçülmedi":memory.getInt("hits")+"/"+memory.getInt("tested"))
+                 .append(" · Sonucu eksik gözlem ").append(memory.getInt("missing"));
+                JSONArray past=memory.getJSONArray("recent");
+                if(past.length()>0)b.append("\nGeçmiş yön tahmini ve sonraki fiyat değişimi (işlem getirisi değil)");
+                for(int i=past.length()-1;i>=0;i--){
+                    JSONObject row=past.getJSONObject(i);
+                    b.append("\n").append(date(row.getLong("time"))).append(row.getInt("direction")>0?" ↑ ":" ↓ ").append("%").append(amount(row.getDouble("change")));
+                }
+            }
+            JSONObject activity=data.optJSONObject("broker_behavior");
+            if(activity!=null && activity.getLong("ts")<=now && now<activity.getLong("expires")){
+                b.append("\nKurum davranışı · ").append(activity.getString("source")).append(" · ").append(date(activity.getLong("ts")));
+                b.append("\n5 dk yön isabeti · ").append(activity.getInt("tested")==0?"henüz ölçülmedi":
+                    activity.getInt("hits")+"/"+activity.getInt("tested"));
+                if(activity.getBoolean("usable"))b.append(activity.getInt("forecast")>0?" · Yukarı eğilim":" · Aşağı eğilim");
+                else b.append(" · Teyit yetersiz");
+                JSONArray leaders=activity.getJSONArray("leaders");
+                for(int i=0;i<leaders.length();i++){
+                    JSONObject r=leaders.getJSONObject(i);
+                    b.append("\n").append(r.getString("code")).append(" · Alış ").append(r.getDouble("buy"))
+                     .append(" · Satış ").append(r.getDouble("sell")).append(" · Net ").append(r.getDouble("net"))
+                     .append(" lot · Pay %").append(amount(r.getDouble("share_pct")));
+                    if(r.has("buy_vwap_try"))b.append(" · Ortalama alış ").append(amount(r.getDouble("buy_vwap_try"))).append(" TL");
+                    if(r.has("buy_vwap_5m_try"))b.append(" · 5 dk ağırlıklı alış ").append(amount(r.getDouble("buy_vwap_5m_try"))).append(" TL");
+                    if(r.has("mean_signed_move_pct"))b.append(" · Yön ayarlı ortalama değişim %").append(amount(r.getDouble("mean_signed_move_pct")));
+                    if(r.has("samples"))b.append(" · 5 dk yön uyumu ").append(r.getInt("aligned")).append("/").append(r.getInt("samples"));
+                    if(r.getBoolean("turn"))b.append(" · Yön değişti");
+                    if(r.optBoolean("alternating"))b.append(" · Düzenli yön salınımı");
+                    if(r.getBoolean("repeat"))b.append(" · Tekrarlanan net miktar");
+                }
+                JSONArray pairs=activity.getJSONArray("pairs");
+                for(int i=0;i<pairs.length();i++){
+                    JSONObject pair=pairs.getJSONObject(i);
+                    b.append("\n").append(pair.getString("a")).append(" / ").append(pair.getString("b"))
+                     .append(" · Korelasyon ").append(pair.getDouble("r")).append(" · ").append(pair.getInt("samples")).append(" örnek");
+                }
+                b.append("\n").append(activity.getString("caution"));
+            }
             JSONObject snap=data.optJSONObject("forinvest_snapshot");
             if(snap!=null && "UNVERIFIED".equals(snap.optString("status")))
                 b.append("\nForInvest arşivi · gecikme bilinmiyor · ").append(date(snap.getLong("exchange_ts_ms")))
@@ -206,6 +247,15 @@ public final class ResearchView {
             JSONObject dist=data.optJSONObject("akde");
             if(dist!=null && symbol.equals(dist.getString("symbol"))){
                 b.append("AKDE · net lot · ").append(date(dist.getLong("exchange_ts_ms")));
+                JSONArray active=dist.optJSONArray("leaders");
+                if(active!=null && active.length()>0){
+                    b.append("\nYüksek hacim · alış / satış lotu · doğrulanmamış görüntü");
+                    for(int j=0;j<active.length();j++){
+                        JSONObject item=active.getJSONObject(j);
+                        b.append("\n").append(item.getString("code")).append(" ").append(amount(item.getDouble("buy"))).append(" / ").append(amount(item.getDouble("sell")));
+                    }
+                    b.append("\nNet lot sırası");
+                }
                 JSONArray net=dist.getJSONArray("net");
                 for(int j=0;j<Math.min(10,net.length());j++){
                     JSONArray row=net.getJSONArray(j);

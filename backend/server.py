@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from collections import deque
 from pathlib import Path
-import continuity, explain, copy
+import continuity, explain, copy, broker_learning
 import push, vault, cost_cycle, opportunity_alerts
 import observability
 from availability import Availability
@@ -80,6 +80,7 @@ def invalidate_stream():
         _quotes.clear()
         _books.clear()
         _akde.clear()
+        if _analysis.brokers:_analysis.brokers.invalidate()
         _trades.clear()
         _unsorted.clear()
         _analysis.previous_books.clear()
@@ -188,6 +189,25 @@ def outside_alerts(sample):
 
 
 
+def observe_brokers(symbol,now):
+    learner=_analysis.brokers
+    if learner is None:return
+    q,a=_quotes.get(symbol),_akde.get(symbol)
+    try:
+        if not q or not a:return
+        ctx=_analysis.evidence(symbol,q,now,MAX_AGE_MS)
+        if not (ctx and ctx.get('continuous') and _analysis.verify and
+                _analysis.verify(q,ctx,a,'broker_window') is True):
+            learner.latest.pop(symbol,None)
+            return
+        learner.observe(symbol,catalog.active(symbol)['isin'],q,a,ctx['session'],now,MAX_AGE_MS)
+    except Exception:
+        # Broker enrichment must never interrupt critical stop processing.
+        learner.latest.pop(symbol,None)
+        learner.cache.clear()
+        _collector.status['broker_errors']=_collector.status.get('broker_errors',0)+1
+
+
 def cost_update(symbol,now):
     send=(lambda text:push.Firebase()(text)) if os.getenv("BIST_COST_PUSH")=="1" else None
     if symbol not in _cost.rows:return
@@ -220,6 +240,7 @@ def accept_quote(payload):
     _counters["quotes_received"] += 1
     if _position_pipeline is not None:
         _position_pipeline.on_quote(value, int(time.time()*1000), MAX_AGE_MS)
+    observe_brokers(value["symbol"],time.time_ns()//1000000)
     cost_update(value["symbol"],time.time_ns()//1000000)
     return value
 
@@ -401,18 +422,32 @@ def accept_record(record):
             if not isinstance(entries,list) or not 1<=len(entries)<=500 or source=="UNVERIFIED":
                 raise ValidationError("missing broker data")
             result={}
+            lots={}
             for row in entries:
                 if not isinstance(row,list) or len(row)!=3 or not isinstance(row[0],str) or not re.fullmatch(r"[A-Z0-9._-]{1,32}",row[0]) or row[0] in result:
                     raise ValidationError("invalid broker")
                 buy=_number(row[1],"buy lots",nonnegative=True)
                 sell=_number(row[2],"sell lots",nonnegative=True)
                 result[row[0]]=buy-sell
+                lots[row[0]]=[buy,sell]
+            window=payload.get("window_ms")
+            if window is not None and (type(window) is not int or window<=0):
+                raise ValidationError("invalid window")
+            try:
+                leaders=broker_learning.leaders(lots,payload.get("buy_try"))
+            except ValueError as exc:
+                raise ValidationError("invalid broker amount") from exc
             value=dict(symbol=symbol,source=source,exchange_ts_ms=stamp,received_ts_ms=received,
                        net=sorted(result.items(),key=lambda x:-abs(x[1])))
             value['net']=[list(pair) for pair in value['net']]
+            value.update(lots=lots,window_ms=window,buy_try=payload.get("buy_try"),leaders=leaders)
             if not _store.put("akde",value):
                 raise ValidationError("conflicting distribution")
             _akde[symbol]=value
+            now=time.time_ns()//1000000
+            observe_brokers(symbol,now)
+            if _analysis.brokers and symbol in _analysis.brokers.latest:
+                cost_update(symbol,now)
         elif path == "/internal/v1/research":
             try:
                 payload["symbol"] = _symbol(payload["symbol"])
@@ -613,6 +648,13 @@ class Handler(BaseHTTPRequestHandler):
                 code=match.group(1).upper()
                 result = _analysis.report(code, _quotes, _books, _trades,
                                           int(time.time()*1000), MAX_AGE_MS,_fi_snapshots.get(code))
+                if _analysis.brokers and os.getenv('BIST_FEED_SOURCE'):
+                    try:
+                        isin=catalog.active(code)['isin']
+                        archive=_analysis.brokers.archive(isin,os.environ['BIST_FEED_SOURCE'])
+                        if archive:result['broker_archive']=archive
+                    except Exception:
+                        result['broker_archive_unavailable']=True
                 if match.group(1).upper() in _fi_previews:
                     result['unverified_statement'] = _fi_previews[match.group(1).upper()]
             self._json(200, result)
@@ -656,7 +698,7 @@ class Handler(BaseHTTPRequestHandler):
                                  "quotes": len(_quotes), "order_books": len(_books),
                                  "trades_symbols": len(_trades), "counters": dict(_counters)}
             status.update(api_version=1,resources=observability.sample(),
-                          decision_engine='rules',model_connected=explain.recently_verified(),model_check_window_sec=60,
+                          broker_history_enabled=bool(_analysis.brokers),broker_windows=sum(r['expires']>now for r in _analysis.brokers.latest.values()) if _analysis.brokers else 0,decision_engine='rules',model_connected=explain.recently_verified(),model_check_window_sec=60,
                           warning_ticks=int(os.getenv('BIST_WARN_TICKS','3')))
             self._json(200,status)
             return
@@ -815,6 +857,10 @@ def main(decoder=None) -> None:
     if os.getenv("BIST_SHARE_CATALOG"):os.environ["BIST_DYNAMIC_CATALOG"]="verified"
     if os.getenv('BIST_VAULT_DIR'):
         _persistent=continuity.Store(os.environ['BIST_VAULT_DIR'],os.environ['BIST_VAULT_TOKEN'],_cost)
+    if decoder is not None and callable(getattr(decoder,'verify_evidence',None)):
+        _analysis.verify=decoder.verify_evidence
+    if os.getenv('BIST_BROKER_HISTORY')=='1' and _persistent:
+        _analysis.brokers=broker_learning.Engine(_persistent)
     if not CLIENT_TOKEN or not INGEST_TOKEN:
         raise SystemExit("CLIENT_API_TOKEN and INGEST_API_TOKEN must be set; refusing insecure startup")
     if CLIENT_TOKEN == INGEST_TOKEN:

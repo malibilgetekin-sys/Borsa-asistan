@@ -118,7 +118,7 @@ class Monitor:
         self.latest={}
         self.until=253402300799000
 
-    def risk(self,symbol,q,ctx):
+    def risk(self,symbol,q,ctx,defensive=False):
         from position_monitor import monitor
         old=self.stops.get(symbol)
         price=q['last']
@@ -129,10 +129,12 @@ class Monitor:
             old=dict(stop=stop,high_water=price,target=target)
         if old.get('state') in ('STOP','TARGET'):
             return old
-        r=monitor(price,old['stop'],old['high_water'],ctx['atr'],ctx['multiplier'],old['target'],levels,
+        factor=ctx['multiplier']*(.9 if defensive else 1)
+        r=monitor(price,old['stop'],old['high_water'],ctx['atr'],factor,old['target'],levels,
                   continuous=True,fresh=True,warning_ticks=self.ticks)
         if r['state']=='DATA_UNAVAILABLE':raise ValueError()
         r.update(previous=old['stop'],target=old['target'],stop=float(r['stop']),high_water=float(r['high_water']))
+        if defensive:r['broker_guard']=True
         self.stops[symbol]=r
         return r
 
@@ -171,11 +173,19 @@ class Monitor:
         if symbol not in self.rows:return
         result=wait('Doğrulanmış canlı fiyat, seçilen derinlik ve AKDE bekleniyor.')
         risk=None
+        flow=None
         q,b,a=quotes.get(symbol),books.get(symbol),brokers.get(symbol)
         try:
             ctx=analysis.evidence(symbol,q,now,age)
             if ctx and analysis.verify and analysis.verify(q,ctx) is True:
-                risk=self.risk(symbol,q,ctx)
+                engine=getattr(analysis,'brokers',None)
+                if engine and a:
+                    candidate=engine.view(symbol,q,ctx,now)
+                    if isinstance(candidate,dict) and candidate['ts']==a['exchange_ts_ms']:
+                        flow=candidate
+                defensive=bool(flow and flow['usable'] and flow['forecast']<0 and
+                               flow['leaders'][0]['turn'] and flow['leaders'][0]['net']<0)
+                risk=self.risk(symbol,q,ctx,defensive)
                 if b and a and risk['state'] not in ('STOP','NEAR_STOP','TARGET'):
                     report=analysis.report(symbol,quotes,books,trades,now,age)
                     verified=report['provider_verified'] and analysis.verify(q,ctx,b,a,'cost_cycle') is True
@@ -183,7 +193,11 @@ class Monitor:
                     if verified and t and report.get('status')!='UZAK DUR' and not report.get('pending_review'):
                         score=report.get('pressure_score',0)
                         result=calculate(self.rows[symbol],q,b,a,t,ctx,now,age,True,score)
+                        if flow and flow['usable'] and flow['forecast']>0 and result['scenarios']:
+                            result=wait('Kurumların geçmiş yön örüntüsü satış fikriyle çelişiyor.')
                         result=self.follow(symbol,result,q,b,a,t,ctx,score,now,age)
+                        if flow and flow['usable'] and flow['forecast']<0 and result['status']=='YENİDEN ALIM İZLE':
+                            result=wait('Kurumların geçmiş yön örüntüsü geri alımla çelişiyor.')
                         if result.get('expires',0)>now and send and not callable(send) and len(a['net'])>=3:
                             flags=[]
                             if t['volume_ratio']>=2:flags.append('Son tamamlanmış mumda yüksek hacim')
@@ -209,6 +223,16 @@ class Monitor:
                     'NEAR_STOP':'Stopa yaklaşıldı. Riski gözden geçirin.'}[state])
             elif risk['stop']>risk['previous']:
                 result['reason']=f"Stop {risk['previous']} → {risk['stop']}. ATR ve yeni zirve. "+result['reason']
+            if flow:
+                lead=flow['leaders'][0]
+                result['broker_context']=dict(code=lead['code'],net=lead['net'],ts=flow['ts'],expires=flow['expires'])
+                if risk.get('broker_guard'):
+                    result['reason']+=' Kurum satışa döndü. ATR çarpanı %10 azaltıldı.'
+                if lead['turn'] and send and not callable(send) and state not in ('STOP','NEAR_STOP','TARGET'):
+                    ts=flow['ts']
+                    message=(f"{symbol} {q['last']} TL · {lead['code']} yön değiştirdi, net {lead['net']:+g} lot. "
+                             f"Risk değişebilir. {time.strftime('%H:%M:%S',time.gmtime(ts/1000+10800))} TSİ. İşlem teyidi bekleyin.")
+                    send.enqueue(f"broker:{symbol}:{ts}",message,min(result['expires'],flow['expires']),now,1,symbol,result['status'])
         self.latest[symbol]=result
         event=result['status']
         if event=='BEKLE':

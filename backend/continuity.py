@@ -302,6 +302,9 @@ class Store:
             if job['symbol']:
                 live=self.monitor.latest.get(job['symbol'])
                 if not live or live.get('expires',0)<=now:continue
+                if key.startswith('broker:') and not key.endswith(':'+str(live.get('broker_context',{}).get('ts'))):
+                    del self.queue[key]
+                    continue
                 if live['status']!=job['status'] or (job.get('stamp') and job['stamp']!=live.get('timestamp')):
                     del self.queue[key]
                     continue

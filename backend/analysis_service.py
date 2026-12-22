@@ -47,6 +47,7 @@ class AnalysisService:
         self.verify=verify
         self.previous_books={}
         self.anchors={}
+        self.brokers=None
         self.reentry_slippage=0.0005
 
     def remember_book(self,book,previous):
@@ -117,6 +118,9 @@ class AnalysisService:
                 side='down'
             else:
                 continue
+            flow=report.get('broker_behavior',{})
+            if flow.get('usable') and flow['forecast']!= (1 if side=='up' else -1):
+                continue
             result[side].append(dict(symbol=symbol,pressure_score=score,status=report['status'],
                                      positive_factors=count))
         for side, sign in (('up',-1),('down',1)):
@@ -139,6 +143,8 @@ class AnalysisService:
                         source='FORINVEST',status='UNVERIFIED',signal_allowed=False)
         quote=quotes.get(symbol)
         ctx=self.evidence(symbol,quote,now,age)
+        detail=self.brokers.view(symbol,quote,ctx,now) if self.brokers else None
+        if detail:out['broker_behavior']=detail
         pressure=rank(quotes,books,trades,now,age,[symbol])
         rows=pressure['buy_pressure']+pressure['sell_pressure']
         held=False
