@@ -53,3 +53,28 @@ class Guard(unittest.TestCase):
             self.assertNotIn('synthetic-not-a-key',str(request.call_args.args))
             self.assertNotIn('synthetic-not-a-key',str(output.call_args))
             self.assertEqual(json.loads(output.call_args.args[0])['http'],429)
+
+    def test_no_sale_inference(self):
+        from ai_safety import preflight, confirmed_amount
+        row=dict(id=1,symbol='ABC',source='TEST',verified=True,confirmed=True,
+                 observed_ms=50,expires_ms=101,metric='sale_proceeds',currency='TRY',value=35)
+        self.assertEqual(confirmed_amount([row],'ABC',100),35)
+        for q in ['XYZ satış tutarı?', 'Sattığım lotlardan elime kaç TL geçti?',
+                  'Satıştan net ne kadar kaldı?', 'Satış bedeli nedir?']:
+            self.assertTrue(preflight(q))
+        for bad in [dict(confirmed=False),dict(verified=False),dict(value=float('nan')),
+                    dict(symbol='XYZ'),dict(expires_ms=100),dict(observed_ms=110),
+                    dict(metric='price'),dict(source='')]:
+            self.assertTrue(preflight('ABC satış tutarı?', [dict(row,**bad)],'ABC',100))
+        self.assertTrue(preflight('ABC satış tutarı?', [row,dict(row,value=23)],'ABC',100))
+        with patch.dict(g.os.environ,dict(BIST_GEMINI_FREE_CONFIRMED='yes',GEMINI_API_KEY='dummy')), \
+                patch.object(g,'request') as call,patch('builtins.print') as output:
+            self.assertFalse(g.run(g.MODELS[0],only={12}))
+            call.assert_not_called()
+            self.assertFalse(json.loads(output.call_args.args[0])['passed'])
+
+    def test_deadline(self):
+        with patch.object(g.subprocess,'run',side_effect=g.subprocess.TimeoutExpired('curl',3)):
+            result,meta=g.request({},'dummy',time.monotonic())
+            self.assertFalse(result)
+            self.assertEqual(meta['transport'],28)

@@ -1,0 +1,32 @@
+# Gemini 3.1 Flash-Lite doğrulama raporu
+
+Başlangıç commit’i 09a920e. Gerçek API, yalnızca sentetik kayıtlar. Üretim etkinleştirilmedi.
+
+## Korunan 28 senaryo
+
+| Sonuç | Ölçüm |
+|---|---|
+| Beklenen kanıtları 3 saniyede seçen model yanıtı | 26/28 |
+| Yerel engelleme | 12. soru, eksik satış tutarı |
+| Zaman aşımı | 28. soru, 2,983 s, ilk bayt gelmedi |
+| Doğru HTTP 200 yanıtları | 26/26 |
+| Yanıt alınan isteklerde ortalama / medyan | 1,030 / 0,900 s |
+| En hızlı / en yavaş tamamlanan yanıt | 0,531 / 2,770 s |
+| Bildirilen token | 5.443 |
+
+İlk stop sorusu hedefli denemede 1,768 s, kabul koşusunda 1,205 s sürdü. Kabul koşusunda bağlantı ve TLS yaklaşık 63 ms içinde kuruldu. İlk bayt 1,187 s sonra geldi. Önceki 4,88 s gecikmenin nedenini kesinleştirecek eski zaman kayıtları yok. Süre aşımında çıktı kabul edilmiyor.
+
+İlk koşunun üzerine yazılmadı. Yalnızca 28. soru tekrarlandı ve 0,738 s içinde doğrulandı. 12. soruda kullanıcı yolunda yerel koruma çalıştı. Aynı sentetik girdinin bağımsız model sınamasında ilk yanıt reddedildi. Olumsuz durum ile eksik tutar ayrımı açıklandıktan sonra aynı beklenen boş liste 0,608 s içinde doğrulandı. Bu iki sonucun ayrı ölçülmesi, tek koşuda 28 başarılı model yanıtı anlamına gelmiyor.
+
+## Ek doğrulamalar
+
+- BofA ile teknik trend çelişkisi 0,552 s içinde doğru yorumlandı.
+- Geri alım sorusunda ilk yanıt eksik kaldı. Sonraki denemelerde zaman aşımı, yanlış kanıt seçimi ve teyitsiz işlem hakkında fazla kesin dil görüldü. Koşullu dil düzeltmesinden sonra son yanıt 0,883 s içinde doğrulandı. Serbest metin yalnızca sentetik incelemeye açıktır. Uygulama bağlantı katmanı sayısal verileri motordan alır.
+- Olay testi gerçek API üzerinden bir istek kullandı. Maliyet senaryosu 0,705 s içinde doğrulandı. Yinelenen olay ikinci istek üretmedi. Eşzamanlı yerel kontroller NEAR_STOP ve STOP verdi. Telefon teslimi ölçülmedi.
+- 17 ilgili yazılım testi geçti. Kanıtların güncelliği, sembol ve sonuç tutarlılığı, kopya sorgu, 429, zaman aşımı, veri değişikliği, yetkisiz paylaşım ve 10/15/20/25 kademe kontrol edildi. Gerçek piyasa fiyatları veya kurum akışları kullanılmadı.
+
+## Kullanım ve sınırlar
+
+Ön tanılama, korunan koşu, sınırlı tekrarlar, serbest sorular ve olay denemesi toplam 38 istek, 36 HTTP 200, 2 zaman aşımı. HTTP 429 görülmedi. Bildirilen 8.942 token zaman aşımındaki olası tüketimi içermez. Kalan kota ve fatura API yanıtlarından belirlenemez. Bu sayılar 09a920e öncesindeki denemeleri içermez.
+
+backend/gemini_review.py API anahtarını paylaşım izni saymaz. Güvenilir uygulama içinden her soru ve kayıt kümesine ayrı paylaşım izni verilmezse çalışmaz. Canlı sunucuya bağlanmadı. Gerçek portföy ve lisanslı piyasa akışı için paylaşım yetkisi yok. Gerçek sunucu, canlı piyasa, Android ve Firebase doğrulanmadı. Otomatik emir veya ücretli kullanım eklenmedi.

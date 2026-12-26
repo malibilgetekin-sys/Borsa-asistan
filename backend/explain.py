@@ -1,4 +1,5 @@
 """Local Turkish evidence-grounded answers. No model-provided figures or trading instructions."""
+import ai_safety
 import http.client
 import json
 import os
@@ -61,6 +62,10 @@ def citations(output,model,count):
 
 def answer(question,monitor,summary,now,extra=()):
     if not isinstance(question,str) or not 1<=len(question.strip())<=320:raise ValueError()
+    # No confirmed sale proceeds in the monitor. Never substitute projections.
+    refusal=ai_safety.preflight(question)
+    if refusal:
+        return dict(model=False,text=refusal)
     facts=list(extra)
     if summary:facts.append((summary[:900],None))
     if monitor.rows:
@@ -80,8 +85,7 @@ def answer(question,monitor,summary,now,extra=()):
             if risk.get('previous') is not None and risk.get('stop')!=risk['previous']:
                 facts.append((f"{code} · Stop {risk['previous']} → {risk['stop']} TL. {live['reason']}",live['expires']))
             for plan in live.get("scenarios",[])[:2]:
-                required=('sell_lots','buy_lots','gain_lots','extra','effective_cost','accounting_cost','advantage')
-                if not all(k in plan for k in required):continue
+                if not ai_safety.valid_plan(plan):continue
                 facts.append((f"{code} · Gerçekleşmemiş senaryo. Satış {plan['sell_lots']} lot, geri alış {plan['buy_lots']} lot, "
                               f"artış {plan['gain_lots']} lot. Ek nakit {plan['extra']:.2f} TL. Net avantaj {plan['advantage']:.2f} TL. "
                               f"Efektif maliyet {plan['effective_cost']:.4f} TL, muhasebe maliyeti {plan['accounting_cost']:.4f} TL. "
