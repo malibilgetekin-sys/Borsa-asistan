@@ -52,23 +52,31 @@ def unique(pairs):
 
 def request(data, key, start):
     # No redirects, credentials on stdin, no dumping curl errors or provider bodies.
-    timing='%{http_code} %{time_namelookup} %{time_connect} %{time_appconnect} %{time_starttransfer}'
+    timing='%{http_code} %{time_namelookup} %{time_connect} %{time_appconnect} %{time_starttransfer} %{time_total}'
+    remaining=2.99-(time.monotonic()-start)
+    if remaining<=0:
+        return {},dict(http=0,transport=28,timeout_stage='before_request')
     try:
         r=subprocess.run(['curl','-q','-s','--max-time','2.96','-H','@-',
                           '-H','Content-Type: application/json','--data-binary',json.dumps(data),
                           HOST+MODELS[0]+':generateContent','-w','\n'+timing],
                          input=('x-goog-api-key: '+key+'\n').encode(),capture_output=True,
-                         timeout=max(.001,2.99-(time.monotonic()-start)))
+                         timeout=remaining)
     except subprocess.TimeoutExpired:
-        return {},dict(http=0,transport=28)
+        return {},dict(http=0,transport=28,timeout_stage='process')
     except OSError:
         return {},dict(http=0,transport=-1)
     raw,separator,meta=r.stdout.rpartition(b'\n')
     fields=meta.split() if separator else [r.stdout[-3:]]
     status=int(fields[0]) if fields and fields[0].isdigit() else 0
     info=dict(http=status,transport=r.returncode)
-    if len(fields)==5:
-        info.update(zip(('dns','connect','tls','first_byte'),map(float,fields[1:])))
+    # curl timings are cumulative from transfer start, not individual durations.
+    if len(fields)==6:
+        info.update(zip(('dns','connect','tls','first_byte','transfer_total'),map(float,fields[1:])))
+        if not info['first_byte'] and not status:
+            info['first_byte']=None
+    if r.returncode==28:
+        info['timeout_stage']='after_first_byte' if info.get('first_byte') else 'before_first_byte' if len(fields)==6 else 'unknown'
     result={}
     if status==200 and not r.returncode:
         try:

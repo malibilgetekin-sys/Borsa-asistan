@@ -38,3 +38,11 @@ backend/gemini_review.py API anahtarını paylaşım izni saymaz. Güvenilir uyg
 Net tutar ile brüt tutarın ayrımı talimatta açıklandı. Beklenen kimlikler ve üç saniyelik sınır korunarak yalnızca etkilenen 6, 14, 19, 24 ve 27 ölçüldü. 14 ilk istekte ilk bayt gelmeden zaman aşımına uğradı. Bu soru tek tekrarda geçti. Beş sorunun son yanıtları doğru. Toplam 12 istek, 10 kabul, bir geçersiz yanıt, bir zaman aşımı, 2.585 bildirilen token. Tek koşuda 28/28 doğrulanmadı. Üretim kapalı kaldı.
 
 Yerel kontrollerde test_ai_only.API sınıfındaki üç HTTP testi ve test_gemini_bridge.Bridge.test_event_and_duplicate geçti. Eski kanıtlar güvenli geri dönüş sırasında da eleniyor. Gerçek portföy, sağlayıcı akışı ve cihaz kullanılmadı.
+
+## 976f273 sonrası yalnızca dördüncü senaryo
+
+[İlk koşu](accept-89eb796.jsonl) 27/28 olarak korundu. DNS 0,472 ms, TCP 1,447 ms ve TLS 57,102 ms anları aktarım başlangıcına göredir. HTTP durum kodu alınmadı. curl 28 ile durdu. İlk bayt alanındaki sıfır, yanıt alınmadığını gösteriyor. 2,974855 s uygulamanın ölçtüğü süredir. İlk koşuda curl toplam aktarım süresi ayrıca kaydedilmedi. İstemcinin 2,96 s aktarım ve 2,99 s süreç bütçeleri üç saniyelik kabul sınırı içinde kalmak için ayrılmıştır. Gecikmenin ağ, aracı veya sağlayıcıdan hangisinde oluştuğu belirlenemedi.
+
+[Tekrar](retry4-976f273.jsonl) ayrı bir sentetik istektir. HTTP 200, doğru seçim, 202 token. Yeni kayıtta transfer_total curl toplamını, seconds hazırlık ve doğrulama dahil monoton saat süresini gösterir. İlk bayt görülmediğinde first_byte alanı null olur. Süre bütçesi tükenmiş istek başlatılmaz. Kabul sınırı değişmedi. Üretim kapalı.
+
+Dört yerel kontrol geçti. test_gemini_accept.Guard içinde test_transfer_clock, test_deadline ve test_quota_stops_immediately ile test_gemini_bridge.TimeoutIsolation çalıştırıldı. Bekleyen model isteği sırasında dinamik stop yükseldi, üç adım ve stop altı alarmı hesaplandı. Zaman aşımında model çıktısı yayımlanmadı ve yerel kural özeti kullanılabildi. Telefon teslimi sınanmadı.

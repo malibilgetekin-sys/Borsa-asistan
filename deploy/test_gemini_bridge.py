@@ -131,3 +131,39 @@ class Market(unittest.TestCase):
                 scan['candidates']['down'].clear()
                 book['asks'].pop()
                 self.assertFalse(read())
+
+class TimeoutIsolation(unittest.TestCase):
+    def test_pending_review_and_timeout(self):
+        from threading import Event, Thread
+        from trailing import trailing_stop
+        from types import SimpleNamespace
+        pending,release,done=Event(),Event(),Event()
+        rows=snapshot(time.time_ns()//1000000)
+        client=g.Reviewer(lambda q,r:r==rows)
+        published=[]
+        def timeout(*args):
+            pending.set()
+            release.wait(2)
+            return {},dict(http=0,transport=28)
+        def worker(target,daemon):
+            def run():
+                try:target()
+                finally:done.set()
+            return Thread(target=run,daemon=daemon)
+        with patch.dict(os.environ,BIST_GEMINI_FREE_CONFIRMED='yes',GEMINI_API_KEY='dummy',BIST_LOCAL_OLLAMA=''), \
+             patch.object(g,'request',side_effect=timeout),patch.object(g,'Thread',worker):
+            self.assertTrue(client.submit('question','ABC lot artışı?', 'ABC',lambda:rows,
+                            {'lot artışı':{'senaryo'}},published.append,connected=True,opened=True))
+            try:
+                self.assertTrue(pending.wait(1))
+                stop=trailing_stop(9.96,10.07,.05,2,12,[9.96,9.97,9.98],fresh=True,continuous=True)
+                self.assertEqual(str(stop),'9.97')
+                for price,expected in [(10,'NEAR_STOP'),(9.93,'STOP')]:
+                    self.assertEqual(alarms.evaluate(price,stop,12,[9.99,9.98,9.97],9.96,
+                                     fresh=True,continuous=True),expected)
+            finally:release.set()
+            self.assertTrue(done.wait(1))
+            self.assertFalse(published)
+            reply=explain.answer('ABC',SimpleNamespace(rows={},latest={}), '',time.time_ns()//1000000)
+            self.assertFalse(reply['model'])
+            self.assertIn('Kural özeti',reply['text'])

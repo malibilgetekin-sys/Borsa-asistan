@@ -97,3 +97,17 @@ class Guard(unittest.TestCase):
         self.assertEqual(g.outcome(dict(http=200,transport=0),3,True),'deadline')
         with patch.object(g.subprocess,'run',side_effect=FileNotFoundError()):
             self.assertEqual(g.request({},'dummy',time.monotonic())[1]['transport'],-1)
+
+    def test_transfer_clock(self):
+        from types import SimpleNamespace
+        for byte,stage in [('0','before_first_byte'),('0.400','after_first_byte')]:
+            raw=('\n000 0.001 0.002 0.057 '+byte+' 2.960').encode()
+            with patch.object(g.subprocess,'run',return_value=SimpleNamespace(stdout=raw,returncode=28)):
+                result,info=g.request({},'dummy',time.monotonic())
+                self.assertFalse(result)
+                self.assertEqual(info['timeout_stage'],stage)
+                self.assertEqual(info['first_byte'],float(byte) or None)
+                self.assertEqual((info['connect'],info['tls'],info['transfer_total']),(.002,.057,2.96))
+        with patch.object(g.subprocess,'run') as send:
+            self.assertEqual(g.request({},'dummy',time.monotonic()-3)[1]['timeout_stage'],'before_request')
+            send.assert_not_called()

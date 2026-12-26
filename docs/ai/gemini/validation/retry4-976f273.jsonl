@@ -1,0 +1,1 @@
+{"index": 4, "model": "gemini-3.1-flash-lite", "seconds": 0.6274871389996406, "correct": true, "passed": true, "outcome": "accepted", "isolated": false, "http": 200, "transport": 0, "dns": 0.000408, "connect": 0.001152, "tls": 0.038188, "first_byte": 0.616941, "transfer_total": 0.617005, "usage": {"promptTokenCount": 187, "candidatesTokenCount": 15, "totalTokenCount": 202}}
