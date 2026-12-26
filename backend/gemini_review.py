@@ -7,7 +7,7 @@ from threading import Thread
 
 from ai_events import Admission, material_changes
 from ai_evidence import resolve
-from ai_safety import preflight
+from ai_safety import normalize, preflight
 
 HOST = 'https://generativelanguage.googleapis.com/v1beta/models/'
 MODELS = ('gemini-3.1-flash-lite',)
@@ -32,6 +32,11 @@ def payload(question, evidence, combined):
             'Olumsuz durum yalnız durum sorularını yanıtlar. '
             'Tutar sorusu için aynı sembolün doğrulanmış işlem tutarı açıkça belirtilmeli. '
             'Bilgi bulunmadığını söyleyen metin, fiyat veya başka payın tutarı kanıt değildir.')
+    if {'net','kesintilerden','komisyon'} & set(normalize(question).split()):
+        instruction+=(' Net parasal sonuç sorulduğunda komisyon sonrası veya kesintiler sonrası '
+                      'değer net sonuçtur. Brüt değer ve ayrı masraf satırlarını ekleme. '
+                      'Doğrudan net sonucu veren kayıt yoksa hesap yapma. '
+                      'Ayrıca sorulan lot veya risk için ilgili kanıtları da seç.')
     return dict(systemInstruction=dict(parts=[dict(text=instruction)]),
                 contents=[dict(role='user',parts=[dict(text=data)])],
                 generationConfig=dict(maxOutputTokens=128,responseMimeType='application/json',

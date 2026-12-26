@@ -54,6 +54,16 @@ class API(unittest.TestCase):
             self.assertFalse(r['model'])
             self.assertIn('7 lot',r['text'])
 
+    def test_stale_fallback(self):
+        key='f'*40
+        with patch.dict(os.environ,BIST_VAULT_TOKEN=key), \
+             patch.object(explain,'context',side_effect=[[('ABC 14 TL',None)],[]]), \
+             patch.object(explain,'answer',return_value=dict(model=False,text='ABC 14 TL')):
+            status,r=self.request('POST','/v1/assistant',key,dict(question='ABC fiyat'))
+            self.assertEqual(status,200)
+            self.assertNotIn('14 TL',r['text'])
+            self.assertIn('geçersiz',r['text'])
+
     def test_disconnect_during_inference(self):
         key='c'*40
         def interrupted(*args):

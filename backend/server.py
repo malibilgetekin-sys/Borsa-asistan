@@ -790,11 +790,12 @@ class Handler(BaseHTTPRequestHandler):
                     with _lock:
                         finished=time.time_ns()//1000000
                         state_now=_availability.state(finished)
-                        changed=False
-                        if reply.get('model'):
-                            refreshed=explain.context(question,finished,snapshot.rows,universe,_quotes,_history,
-                                _analysis.brokers.latest if _analysis.brokers else {},_persistent,MAX_AGE_MS,state_now)
-                            changed=refreshed!=initial_facts or any(_fi_snapshots.get(k)!=v for k,v in archives.items())
+                        # A fallback can contain the same time-sensitive evidence as a model answer.
+                        refreshed=explain.context(question,finished,snapshot.rows,universe,_quotes,_history,
+                            _analysis.brokers.latest if _analysis.brokers else {},_persistent,MAX_AGE_MS,state_now)
+                        changed=refreshed!=initial_facts or any(
+                            _fi_snapshots.get(k)!=v or not 0<=finished-v['exchange_ts_ms']<300000
+                            for k,v in archives.items())
                         if (changed or revision!=_generation or snapshot.rows!=_cost.rows or state_now!=state
                                 or any(_cost.latest.get(k)!=v for k,v in snapshot.latest.items())):
                             reply=dict(model=False,text='Veriler yanıt sırasında değişti. Önceki değerlendirme geçersiz.')

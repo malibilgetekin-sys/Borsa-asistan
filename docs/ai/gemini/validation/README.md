@@ -30,3 +30,11 @@ Başlangıç commit’i 09a920e. Gerçek API, yalnızca sentetik kayıtlar. Üre
 Ön tanılama, korunan koşu, sınırlı tekrarlar, serbest sorular ve olay denemesi toplam 38 istek, 36 HTTP 200, 2 zaman aşımı. HTTP 429 görülmedi. Bildirilen 8.942 token zaman aşımındaki olası tüketimi içermez. Kalan kota ve fatura API yanıtlarından belirlenemez. Bu sayılar 09a920e öncesindeki denemeleri içermez.
 
 backend/gemini_review.py API anahtarını paylaşım izni saymaz. Güvenilir uygulama içinden her soru ve kayıt kümesine ayrı paylaşım izni verilmezse çalışmaz. Canlı sunucuya bağlanmadı. Gerçek portföy ve lisanslı piyasa akışı için paylaşım yetkisi yok. Gerçek sunucu, canlı piyasa, Android ve Firebase doğrulanmadı. Otomatik emir veya ücretli kullanım eklenmedi.
+
+## e4c0038 sonrası hedefli kontrol
+
+[Ölçüm kaydı](followup-e4c0038.jsonl) yalnızca sentetik girdilerle yapılan gerçek Gemini isteklerini içerir. İlk koşu 1–5 geçtikten sonra 6. soruda durdu. HTTP 200 döndü ancak yanıt doğrulamadan geçmedi. Ham yanıt saklanmadığından hangi kimliğin seçildiği bilinmiyor.
+
+Net tutar ile brüt tutarın ayrımı talimatta açıklandı. Beklenen kimlikler ve üç saniyelik sınır korunarak yalnızca etkilenen 6, 14, 19, 24 ve 27 ölçüldü. 14 ilk istekte ilk bayt gelmeden zaman aşımına uğradı. Bu soru tek tekrarda geçti. Beş sorunun son yanıtları doğru. Toplam 12 istek, 10 kabul, bir geçersiz yanıt, bir zaman aşımı, 2.585 bildirilen token. Tek koşuda 28/28 doğrulanmadı. Üretim kapalı kaldı.
+
+Yerel kontrollerde test_ai_only.API sınıfındaki üç HTTP testi ve test_gemini_bridge.Bridge.test_event_and_duplicate geçti. Eski kanıtlar güvenli geri dönüş sırasında da eleniyor. Gerçek portföy, sağlayıcı akışı ve cihaz kullanılmadı.
