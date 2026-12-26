@@ -36,7 +36,16 @@ def validate(result, evidence, original, stamp, wanted):
                         ids,required,answer['relation']))
 
 
-def run(model, start_index=1, *, only=None):
+def outcome(info, elapsed, valid):
+    if info['http']==429:return 'quota'
+    if info['transport']==28:return 'timeout'
+    if info['transport'] or not info['http']:return 'transport'
+    if info['http']!=200:return 'http_error'
+    if elapsed>=3:return 'deadline'
+    return 'accepted' if valid else 'invalid_answer'
+
+
+def run(model, start_index=1, *, only=None, negative_control=False):
     if model not in MODELS or os.getenv('BIST_GEMINI_FREE_CONFIRMED')!='yes':
         raise SystemExit('Ücretsiz proje teyidi gerekli')
     key=os.environ['GEMINI_API_KEY']
@@ -47,8 +56,14 @@ def run(model, start_index=1, *, only=None):
         if n<start_index or (only is not None and n not in only):
             continue
         start=time.monotonic()
-        if preflight(q):
-            print(json.dumps(dict(index=n,local_guard=True,expected_empty=wanted==[],
+        guarded=bool(preflight(q))
+        # Independent model abstention measurement only for the fixed synthetic fixture.
+        isolated=negative_control and n==12
+        if isolated and not (guarded and q=='XYZ satış tutarı?' and
+                             ev==['ABC 12 TL','XYZ fiyat yok'] and wanted==[]):
+            raise ValueError('Synthetic fixture mismatch')
+        if guarded and not isolated:
+            print(json.dumps(dict(index=n,local_guard=True,outcome="local_guard",expected_empty=wanted==[],
                                   passed=False,seconds=time.monotonic()-start)),flush=True)
             continue
         stamp=time.time_ns()//1000000
@@ -64,10 +79,13 @@ def run(model, start_index=1, *, only=None):
         except (KeyError,TypeError,ValueError,AttributeError):
             valid=False
         elapsed=time.monotonic()-start
-        ok=valid and elapsed<3
+        category=outcome(info,elapsed,valid)
+        ok=category=='accepted'
+        if info['transport'] or info['http']!=200:
+            valid=None
         passed+=int(ok)
-        print(json.dumps(dict(index=n,model=model,seconds=elapsed,correct=valid,passed=ok,**info)),flush=True)
-        if info['http'] in (400,401,403,404,429) or info['transport'] not in (0,28):
+        print(json.dumps(dict(index=n,model=model,seconds=elapsed,correct=valid,passed=ok,outcome=category,isolated=isolated,**info)),flush=True)
+        if category in ('quota','http_error','transport'):
             return False
         if n<28 and (only is None or n<max(only)):
             time.sleep(max(0,12.2-elapsed))
@@ -75,4 +93,4 @@ def run(model, start_index=1, *, only=None):
 
 
 if __name__=='__main__':
-    sys.exit(0 if run(sys.argv[1]) else 1)
+    sys.exit(0 if run(sys.argv[1],negative_control=True) else 1)

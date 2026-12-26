@@ -28,6 +28,24 @@ class GatewayHTTPTests(unittest.TestCase):
         finally: conn.close()
     def quote(self):
         return dict(symbol='THYAO',status='LIVE',last=100,bid=99.9,ask=100.1,volume=1000,source='TEST',exchange_ts_ms=int(time.time()*1000))
+    def test_sync_alert_revision(self):
+        import base64,os,tempfile,continuity,cost_cycle,opportunity_alerts
+        token='t'*40
+        alerts=opportunity_alerts.Alerts()
+        alerts.active={'ABC':{}}
+        payload=dict(op='store',base='',data=base64.b64encode(b'BST1'+os.urandom(80)).decode(),
+                     watch=dict(rows=[],ticks=3))
+        with tempfile.TemporaryDirectory() as temp,patch.dict(os.environ,BIST_VAULT_TOKEN=token):
+            store=continuity.Store(temp,'z'*44,cost_cycle.Monitor())
+            try:
+                with patch.multiple(server,_persistent=store,_alerts=alerts):
+                    self.assertEqual(self.request('POST','/v1/sync',token,payload)[0],200)
+                    self.assertFalse(alerts.active)
+                    alerts.active={'XYZ':{}}
+                    self.assertEqual(self.request('POST','/v1/sync',token,payload)[0],200)
+                    self.assertIn('XYZ',alerts.active)
+            finally:store.db.close()
+
     def test_ingest_read_roundtrip(self):
         self.assertEqual(self.request('POST','/internal/v1/quote','ingest-test',self.quote())[0],202)
         status,body=self.request('GET','/v1/market/THYAO','client-test')

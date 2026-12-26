@@ -78,3 +78,22 @@ class Guard(unittest.TestCase):
             result,meta=g.request({},'dummy',time.monotonic())
             self.assertFalse(result)
             self.assertEqual(meta['transport'],28)
+
+    def test_isolated_abstention_and_transport(self):
+        for status,transport,ids,expected in [
+                (200,0,[],'accepted'),(200,0,[1],'invalid_answer'),
+                (200,28,[],'timeout'),(0,7,[],'transport'),(429,0,[],'quota'),
+                (503,0,[],'http_error')]:
+            with patch.dict(g.os.environ,dict(BIST_GEMINI_FREE_CONFIRMED='yes',GEMINI_API_KEY='dummy')), \
+                    patch.object(g,'request',return_value=(reply(json.dumps(dict(ids=ids))),
+                                 dict(http=status,transport=transport))) as call,patch('builtins.print') as output:
+                self.assertFalse(g.run(g.MODELS[0],only={12},negative_control=True))
+                call.assert_called_once()
+                row=json.loads(output.call_args.args[0])
+                self.assertTrue(row['isolated'])
+                self.assertEqual(row['outcome'],expected)
+                self.assertEqual(row['passed'],expected=='accepted')
+                if transport or status!=200:self.assertIsNone(row['correct'])
+        self.assertEqual(g.outcome(dict(http=200,transport=0),3,True),'deadline')
+        with patch.object(g.subprocess,'run',side_effect=FileNotFoundError()):
+            self.assertEqual(g.request({},'dummy',time.monotonic())[1]['transport'],-1)

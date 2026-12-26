@@ -64,3 +64,25 @@ class API(unittest.TestCase):
             self.assertEqual(status,200)
             self.assertFalse(r['model'])
             self.assertNotIn('stale',r['text'])
+
+class StaleEvidence(unittest.TestCase):
+    def test_disconnect_before_publication(self):
+        def scan():
+            server._generation+=1
+            return dict(observed_ms=time.time_ns()//1000000,covered=1,universe_size=1,
+                        buy_pressure=[],sell_pressure=[],provider_verified=False,candidates={})
+        with patch.object(server,'_generation',0),patch.object(server,'current_scan',scan), \
+             patch.object(server,'_history',[]),patch.object(server,'outside_alerts') as alerts:
+            with self.assertRaises(ValueError):server.record_scan()
+            self.assertFalse(server._history)
+            alerts.assert_not_called()
+
+    def test_changed_quote(self):
+        row=dict(source='TEST',ratio=3,price=5,scenario_stop=4,scenario_target=8,
+                 reason='örnek',provider_verified=True,evidence_ms=100,expires_ms=200)
+        store=SimpleNamespace(outside={'ABC':row})
+        for changes in [dict(ask=6),dict(source='OTHER'),dict(exchange_ts_ms=101),{}]:
+            q=dict(dict(source='TEST',last=5,ask=5,volume=10,exchange_ts_ms=100),**changes)
+            facts=explain.context('ABC fırsat',110,{},['ABC'],{'ABC':q},[],{},store,50,
+                                  dict(provider_connected=True,session='OPEN'))
+            self.assertEqual('Getiri/risk' in str(facts),not changes)

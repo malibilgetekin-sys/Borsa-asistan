@@ -235,12 +235,14 @@ class Store:
         m=self.monitor
         prior=m.__dict__.copy()
         queue=self.queue.copy()
+        outside=self.outside
         try:
             self.replace(rows,ticks,now)
             self.save(dict(data=data['data'],revision=rev))
         except Exception:
             m.__dict__.update(prior)
             self.queue=queue
+            self.outside=outside
             raise
         return 200,self.book.copy()
 

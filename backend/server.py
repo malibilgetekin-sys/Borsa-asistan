@@ -126,10 +126,14 @@ def current_scan():
 
 
 def record_scan():
+    with _lock:
+        generation = _generation
     result = current_scan()
     sample = {k: result[k] for k in ("observed_ms", "covered", "universe_size",
                                       "buy_pressure", "sell_pressure", "provider_verified", "candidates")}
     with _lock:
+        if generation != _generation or not 0 <= time.time_ns()//1000000 - sample["observed_ms"] <= MAX_AGE_MS:
+            raise ValueError("expired snapshot")
         _history.append(sample)
         outside_alerts(sample)
     return sample
@@ -174,6 +178,7 @@ def outside_alerts(sample):
     now=time.time_ns()//1000000
     if not _cost.rows or now>=_cost.until:
         _alerts.active.clear()
+        if _persistent:_persistent.outside={}
         return
     rows=[]
     for item in sample.get('candidates',{}).get('up',[]):
@@ -800,7 +805,10 @@ class Handler(BaseHTTPRequestHandler):
                 elif self.path=='/v1/sync':
                     if not _persistent:raise RuntimeError()
                     with _lock:
+                        previous=_persistent.book.get('revision')
                         status,reply=_persistent.sync(data,time.time_ns()//1000000)
+                        if previous!=_persistent.book.get('revision'):
+                            _alerts.active={}
                 elif self.path=='/v1/vault':
                     status,reply=vault.handle(data)
                 else:

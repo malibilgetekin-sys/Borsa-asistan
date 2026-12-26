@@ -174,6 +174,10 @@ def context(question,now,rows,universe,quotes,history,brokers,store,age,session)
         for code,r in candidates:
             if code not in universe or code in rows or (asked and code not in asked):continue
             if r.get('provider_verified') is not True or not r['evidence_ms']<=now<r['expires_ms']:continue
+            quote=quotes.get(code)
+            if (not quote or quote.get('exchange_ts_ms')!=r['evidence_ms']
+                or now-r['evidence_ms']>=age or quote.get('ask',quote.get('last'))!=r['price']
+                or ('source' in r and quote.get('source')!=r['source'])):continue
             facts.append((f"{code} · Portföy dışı fırsat. Fiyat {r['price']} TL, hedef {r['scenario_target']}, stop {r['scenario_stop']}. "
                           f"Getiri/risk {r['ratio']:.2f}. {r['reason']}",r['expires_ms']))
     for code in asked or sorted(rows):

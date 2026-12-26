@@ -28,6 +28,15 @@ class Persistent(unittest.TestCase):
         blob=base64.b64encode(b'BST1'+os.urandom(80)).decode()
         return self.s.sync(dict(op='store',base=base,data=blob,watch=self.watch),self.now)
 
+    def test_failed_sync_restores_candidates(self):
+        self.s.outside={'ABC':dict(price=10)}
+        with patch.object(self.s,'save',side_effect=OSError()):
+            with self.assertRaises(OSError):self.write()
+        self.assertEqual(self.s.outside,{'ABC':dict(price=10)})
+        self.assertFalse(self.m.rows)
+        self.assertEqual(self.write()[0],200)
+        self.assertFalse(self.s.outside)
+
     def test_roundtrip(self):
         status,book=self.write()
         self.assertEqual(status,200)

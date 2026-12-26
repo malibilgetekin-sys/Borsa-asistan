@@ -56,9 +56,11 @@ def request(data, key, start):
                          timeout=max(.001,2.99-(time.monotonic()-start)))
     except subprocess.TimeoutExpired:
         return {},dict(http=0,transport=28)
+    except OSError:
+        return {},dict(http=0,transport=-1)
     raw,separator,meta=r.stdout.rpartition(b'\n')
     fields=meta.split() if separator else [r.stdout[-3:]]
-    status=int(fields[0]) if fields[0].isdigit() else 0
+    status=int(fields[0]) if fields and fields[0].isdigit() else 0
     info=dict(http=status,transport=r.returncode)
     if len(fields)==5:
         info.update(zip(('dns','connect','tls','first_byte'),map(float,fields[1:])))
