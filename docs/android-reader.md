@@ -40,3 +40,11 @@ Emülatör sürücüsünden bağımsız ForInvestReader, BIST uygulaması arka p
 Yalnızca geçerli katalogdaki portföy sembolleri kabul edilir. Hisse, Son Fiyat, Alış, Satış ve Hacim (Lot) için ikili etiket/değer düğümleri beklenir. Bu yapı sentetik kabul örneğidir, gerçek ForInvest arayüzü henüz gözlemlenmedi. Play yükleyici kaydı ve güncelleme zamanı kontrolü imza veya ekran şeması doğrulaması sağlamaz. Okunan metin cihazda işlenir, kalıcı kayıt ve dışarıya aktarım yapılmaz. Erişilebilirlik ağacında sunulmayan veya hassas içerik için ekran görüntüsü, OCR veya kilit aşma yolu kullanılmaz.
 
 Hizmet hisselere dokunmaz ve kimlik bilgisi girmez. ForInvest arka planda, ekran kapalı veya kilitliyken bu yöntemden sürekli veri beklenmemelidir. Ekran zaman damgası, lisans, uygulama sürümü, bağımsız kaynak ve alanlar doğrulanmadan ScreenGate, stop, Gemini veya diğer motorlara bağlanmaz. Kademe, kurum ve işlem verileri fiziksel cihazda doğrulanmadı.
+
+### ForInvest test APK’sı (sürüm kodu 17)
+
+Bu testte önceki beş saniyelik önizleme yerine tek oturum içinde 60 saniyelik geçici rapor kullanılır. Portföy ve katalog değiştirilmez. Girilen iki test kodu yalnızca yerel karşılaştırma içindir. Katalog doğrulaması veya canlı fiyat onayı sayılmaz. Sadece izinli piyasa ekranlarını kullanın.
+
+Portföy derinliği → ForInvest · yerel okuma. İlk kodu yazın. İsteğe bağlı tek geçiş için ikinci kodu yazıp kutuyu işaretleyin. İlk hisse detayını açın. Erişilebilen kademe, AKD ve AKDE ekranlarına geçin. Geçiş testi için iki kodu da gösteren İzleme Listem, İzleme Listesi veya Favorilerim ekranına dönün. İlk detay eşleşmişse yalnızca ikinci kodun tekil, doğrudan tıklanabilir metin düğümüne bir kez basılır. Hedef kendiliğinden açılmazsa elle açmayın. Süre dolmadan asistana dönüp Okumayı bitir ve sonucu göster düğmesine basın. Zaman, ekran olayı gözlem anıdır. Kullanıcının arada yaptığı manuel geçişler ölçümü geçersiz kılabilir.
+
+Deneysel düzen, Hisse veya Sembol etiketini ve aynı kapsayıcıdaki değer çiftlerini bekler. Kademe başlığı Alış Lot / Alış / Satış / Satış Lot, kurum başlığı Kurum / Alış / Satış olarak sınanır. AKD ve AKDE birlikte görünüyorsa kurum türü tahmin edilmez. Kısmi satırlar, bilinmeyen biçimler, güvenlik nedeniyle atlanan ekranlar ve hata mesajları test bulgusudur. Fiziksel cihazda doğrulanmamıştır.

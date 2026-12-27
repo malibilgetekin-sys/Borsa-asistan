@@ -1147,8 +1147,15 @@ public class MainActivity extends Activity {
         f.addView(button("Durdur",()->{depthSession++;ForInvestReader.stop();result.setText("Döngü durdu.");}));
         f.addView(button("ForInvest · yerel okuma",()->{
             ++depthSession;
-            new AlertDialog.Builder(this).setTitle("ForInvest ekran okuması")
-                .setMessage(getString(R.string.reader_scope)+"\n\nYalnızca açık portföy hisseleri için 60 saniye. Önce ForInvest’e giriş yapın. Başlattıktan sonra hisse detayını açıp 5 saniye içinde buraya dönerek sonucu alın.")
+            LinearLayout choice=new LinearLayout(this);
+            choice.setOrientation(LinearLayout.VERTICAL);
+            EditText source=field("İlk kod (ör. EFOR)",InputType.TYPE_CLASS_TEXT);
+            EditText target=field("İkinci kod (yalnızca geçiş testi)",InputType.TYPE_CLASS_TEXT);
+            CheckBox automatic=new CheckBox(this);
+            automatic.setText("İzleme listesinde ikinci hisseye bir kez dokun");
+            choice.addView(source);choice.addView(target);choice.addView(automatic);
+            new AlertDialog.Builder(this).setTitle("ForInvest · cihaz testi").setView(choice)
+                .setMessage(getString(R.string.reader_scope)+"\n\n60 saniye içinde ilk detayı açın. Geçiş için listeye dönün. Süre dolmadan testi bitirin.")
                 .setNegativeButton("Vazgeç",null)
                 .setPositiveButton(ForInvestReader.enabled()?"Okumayı başlat":"Erişilebilirlik ayarları",(d,w)->{
                     if(!ForInvestReader.enabled()){
@@ -1157,16 +1164,17 @@ public class MainActivity extends Activity {
                         return;
                     }
                     java.util.Set<String> allowed=new java.util.HashSet<>();
-                    JSONObject master=catalog(this);
-                    for(int i=0;i<items.length();i++){
-                        JSONObject row=items.optJSONObject(i);
-                        if(row==null)continue;
-                        String symbol=row.optString("code");
-                        if(ShareCatalog.check(master,symbol,System.currentTimeMillis()).isEmpty())allowed.add(symbol);
+                    String a=source.getText().toString().trim().toUpperCase(Locale.ROOT);
+                    String b=automatic.isChecked()?target.getText().toString().trim().toUpperCase(Locale.ROOT):"";
+                    if(!a.matches("[A-Z0-9]{2,12}") || (automatic.isChecked()&&
+                        (!b.matches("[A-Z0-9]{2,12}")||a.equals(b)))){
+                        result.setText("İlk kodu girin. Geçiş için iki farklı kod gerekir.");return;
                     }
-                    result.setText(ForInvestReader.start(allowed)
-                        ?"ForInvest’te hisse detayını açın. Kilitlemek okumayı durdurur."
-                        :"Başlatılamadı. Play kurulumunu, pay kataloğunu ve portföyü kontrol edin.");
+                    allowed.add(a);
+                    if(!b.isEmpty())allowed.add(b);
+                    result.setText(ForInvestReader.start(allowed,a,b,10+5*depth.getSelectedItemPosition())
+                        ?"Test başladı. ForInvest’e geçin. Kilitlemek okumayı durdurur."
+                        :"Başlatılamadı. Play kurulumunu ve erişilebilirlik iznini kontrol edin.");
                 }).show();
         }));
         f.addView(button("Okumayı bitir ve sonucu göster",()->{++depthSession;result.setText(ForInvestReader.finish());}));

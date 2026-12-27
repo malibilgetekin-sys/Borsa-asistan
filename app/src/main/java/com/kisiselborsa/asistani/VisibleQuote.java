@@ -26,6 +26,7 @@ final class VisibleQuote {
         return Long.parseLong(value.substring(0,comma)+(value.substring(comma+1)+"0000").substring(0,4));
     }
 
+    boolean blocked(){return denied;}
     String preview(Set<String> allowed) {
         if (denied || values.size()!=LABELS.size()) return null;
         String symbol=values.get("Hisse"), volume=values.get("Hacim (Lot)");

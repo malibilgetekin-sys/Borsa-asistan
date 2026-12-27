@@ -1,5 +1,5 @@
 <resources>
-    <string name="reader_scope">Yalnızca sağlayıcının izin verdiği ForInvest piyasa ekranlarını okuyun. Okuma sırasında görünür metinler cihazda işlenir. Görüntü kaydı, dokunma, emir ve veri gönderimi yoktur. Kilitte durur. Önizleme canlı fiyat olarak kullanılmaz.</string>
+    <string name="reader_scope">Yalnızca sağlayıcının izin verdiği ForInvest piyasa ekranlarını okuyun. Okuma sırasında görünür metinler cihazda işlenir. İsteğe bağlı testte yalnızca seçtiğiniz ikinci hisseye bir kez dokunulur. Görüntü kaydı, emir ve veri gönderimi yoktur. Kilitte durur. Önizleme canlı fiyat olarak kullanılmaz.</string>
     <string name="average_error">Pozitif bir bütçe girin. Hedef ortalama ek alış fiyatından yüksek, mevcut maliyetten düşük olmalı.</string>
     <string name="pair">Bu telefonu eşleştir</string>
     <string name="paired">Cihaz kaydedildi. Bildirim teslimi henüz sınanmadı.</string>
