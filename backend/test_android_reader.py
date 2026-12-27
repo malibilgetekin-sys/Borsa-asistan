@@ -95,3 +95,39 @@ class Android(unittest.TestCase):
             self.assertEqual(len(server._books['ABC']['asks']),10)
             self.assertEqual(server._akde['ABC']['lots']['B'],[3,2])
             self.assertEqual(len(server._trades['ABC']),1)
+
+    def test_slow_screen_and_catalog(self):
+        from android_reader import monitor
+        from unittest.mock import Mock
+        from threading import Event
+        clock=[0]
+        driver,gate,report,invalidate=Mock(),Mock(),Mock(),Mock()
+        stop=Event()
+        def slow_read(s):
+            clock[0]+=31
+            return {'symbol':s}
+        driver.read.side_effect=slow_read
+        def refresh(now):
+            if clock[0]==93:
+                stop.set()
+                return ['XYZ'],'verified_catalog'
+            return ['ABC'],'verified_catalog'
+        with patch('feed.universe',side_effect=refresh),patch('time.monotonic',side_effect=lambda:clock[0]):
+            monitor(driver,gate,lambda:({},{}),stop,invalidate,report)
+        driver.connect.assert_called_once()
+        driver.close.assert_called_once()
+        self.assertEqual(gate.submit.call_count,2)
+        report.assert_any_call('CONFIRMED_REVISIT',31)
+        invalidate.assert_called_once()
+
+    def test_stop_during_read(self):
+        from android_reader import monitor
+        from unittest.mock import Mock
+        from threading import Event
+        stop=Event()
+        driver,gate=Mock(),Mock()
+        driver.read.side_effect=lambda symbol:stop.set()
+        with patch('feed.universe',return_value=(['ABC'],'verified_catalog')):
+            monitor(driver,gate,lambda:({},{}),stop,Mock(),Mock())
+        gate.submit.assert_not_called()
+        driver.close.assert_called_once()

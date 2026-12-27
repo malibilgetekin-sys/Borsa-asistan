@@ -149,30 +149,55 @@ def monitor(driver, gate, holdings, stop, invalidate, report):
     """Dedicated observer, never substitute UI capture time for exchange time."""
     delay=1
     rotation=None
+    visits={}
+
+    def catalog():
+        universe,mode=feed.universe(time.time_ns()//1000000)
+        if mode!='verified_catalog' or not universe:
+            raise ValueError('Doğrulanmış evren gerekli')
+        return tuple(universe)
+
     while not stop.is_set():
         try:
-            universe,mode=feed.universe(time.time_ns()//1000000)
-            if mode != 'verified_catalog':
-                raise ValueError('Doğrulanmış evren gerekli')
-            if rotation is None or tuple(universe)!=rotation.all:
+            universe=catalog()
+            if rotation is None or universe!=rotation.all:
                 rotation=Rotation(universe)
+                visits.clear()
             driver.connect()
             until=time.monotonic()+30
-            while not stop.is_set() and time.monotonic()<until:
+            while not stop.is_set():
+                # Refresh membership independently of the application session.
+                if time.monotonic()>=until:
+                    if catalog()!=universe:
+                        invalidate()
+                        break
+                    until=time.monotonic()+30
                 start=time.monotonic()
                 symbol=rotation.next(*holdings())
                 try:
                     fields=driver.read(symbol)
-                    if time.monotonic()>=until:
-                        current,kind=feed.universe(time.time_ns()//1000000)
-                        if kind!='verified_catalog' or current!=universe:
-                            break
+                    if stop.is_set():
+                        return
+                except (KeyError,TypeError,ValueError,OverflowError):
+                    report('REJECTED',time.monotonic()-start)
+                    stop.wait(.1)
+                    continue
+                if time.monotonic()>=until:
+                    if catalog()!=universe:
+                        invalidate()
+                        break
+                    until=time.monotonic()+30
+                try:
                     gate.submit(symbol,fields)
                 except (KeyError,TypeError,ValueError,OverflowError):
                     report('REJECTED',time.monotonic()-start)
                     stop.wait(.1)
                     continue
-                report('CONFIRMED',time.monotonic()-start)
+                finished=time.monotonic()
+                report('CONFIRMED',finished-start)
+                if symbol in visits:
+                    report('CONFIRMED_REVISIT',finished-visits[symbol])
+                visits[symbol]=finished
                 delay=1
         except PermissionError:
             invalidate()

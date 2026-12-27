@@ -16,3 +16,11 @@ Bu yol üretimde kapalıdır. Mevcut sağlayıcıyı değiştirmez. Emir, giriş
 backend/android_reader.py içindeki run_gateway, yalnız ayrı süreçte ANDROID_SCREEN kaynağı ve doğrulanmış katalog ile çağrılabilir. Gerçek kullanım için izinli uygulamaya özel read(symbol) sürücüsü, denetlenmiş alan eşlemesi, bağımsız doğrulanmış anlık referans ve açık seans/sağlık beslemesi gerekir. cells yalnız kaynak kimliği tekil görünen hücreler içindir. Borsa zamanı cihaz saatinden türetilmez. AKD anlık AKDE'ye çevrilmez. StockTicker sürücüsü sinyal yayımlamaz. Onaylı gerçek BIST ekranı, tam otomatik arama, oturum yenileme ve sürekli canlı bağlantı henüz yoktur.
 
 Yedi yerel test, sentetik 576 sembol sırası, bozuk değerler, kademe seçenekleri, ekran/oturum sınırları, tekrarlar, bağlantı kesintisi ve bellek içi sunucu girişini kapsar. Gerçek kaynak üzerinden kurum öğrenmesi, maliyet, stop, Gemini veya bildirim zinciri sınanmadı. Gemini paylaşım izni genişletilmedi. Kritik stop için sürekli lisanslı akış korunmalıdır.
+
+## 7daa81c sonrası izleme düzeltmesi
+
+Katalog aynı kaldığında 30 saniyelik kontrol artık sürücüyü kapatıp uygulamayı yeniden başlatmıyor. Okuma sürerken katalog değişirse sonuç bırakılır ve eski akış geçersizleştirilir. Durdurma sırasında dönen ekran yayımlanmaz. CONFIRMED_REVISIT aynı sembol için iki doğrulanmış aktarım arasındaki monoton saat farkını saniye olarak bildirir. Telefon teslim süresi veya eş zamanlı piyasa kapsamı değildir.
+
+test_android_reader.Android içindeki test_slow_screen_and_catalog, test_stop_during_read ve test_expiry_and_reconnect yerel kontrollü ortamda geçti. İlk testteki 31 saniye yapay saat ilerlemesidir. Yeni saha ölçümü yok.
+
+ForInvest mobil inceleme adayıdır. Önceki OAuth erişimi mobil oturum ve otomatik okuma hakkını kanıtlamaz. Bu ortamın ağ geçidi ForInvest, Matriks, iDeal ve Google Play sayfalarına CONNECT 403 döndürdü. Deneme kapsamı, otomasyon izni ve gerçek alanlar doğrulanamadı. Gerçek Ubuntu sunucusuna yetkili bağlantı yok. Geliştirme ortamında /dev/kvm ve VMX/SVM görünmüyor. Üretim donanımı hakkında bu sonuçtan hüküm çıkarılamaz. Canlı geçiş kapalı kalır.

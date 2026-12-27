@@ -84,3 +84,11 @@ BofA dahil kurumları sabit bir listeyle sınırlamadan yüksek hacimli kurumlar
 ### Gemini 3.1 Flash-Lite geliştirme kabulü
 
 Finansal doğruluk koşulları ve üç saniyelik üst sınır korunur. Zaman aşımında model çıktısı kullanılmaz. Doğrulanmış yerel motor güvenli çalışıp bağımsız stop ve erken uyarılar devam ediyorsa sistem kabulü sağlanır. Bu durum Gemini başarısı sayılmaz. Hatalı finansal yanıt kabul edilmez. 2ce1d75 itibarıyla kayıtlı 27/28, ayrı tekrar ve zaman aşımı izolasyonu bu geliştirme kabulünün dayanağıdır. İzin yalnızca kontrollü sentetik geliştirme ortamını kapsar.
+
+### Kalıcı kabul eki · Otonom Android birincil veri kaynağı (7daa81c sonrası)
+
+Önceki gereksinimler ve kabul koşulları korunur. Hedef birincil kaynak, kullanıcının telefonundan bağımsız Ubuntu üzerinde çalışan, sağlayıcının izin verdiği oturum açma ve ekran geçişlerini otomatik gerçekleştiren Android sistemidir. Mevcut prototipi koru. Gerçek BIST uygulamasını ücretsiz erişim veya izinli denemeyle doğrula. Ubuntu sanallaştırmasını, donanım hızlandırmasını, bağlantıyı ve kapasiteyi ölç, darboğazları gider.
+
+Güncel BIST evreninde canlı fiyat, hacim, çift taraflı 10/15/20/25 kademe, AKD, AKDE ve gerçekleşen işlemleri otomatik oku. Portföye ve kritik stoplara öncelik ver. Gerçek doğruluğu, tarama hızını, tekrar ziyaret süresini ve telefona ulaşan alarmın gecikmesini ölç. Sıralı tarama eş zamanlı takip sayılmaz. Doğrulanmış kayıtları mevcut Gemini paylaşım sınırlarıyla, kurum öğrenmesi, dinamik stop, erken uyarı, maliyet düşürme, lot artırma ve fırsat motorlarıyla bütünleştir. Kesintisiz çalışmayı ve kilitli gerçek telefona bildirimi doğrula.
+
+Kısıtlamaları aşma. Portföyü, geçmişi ve çalışan sistemi koru. Otomatik emir veya onaysız masraf yok. Gereksiz araştırma, test tekrarı, yeni özellik veya ara sürüm yok. Yetki dahilindeki işleri tamamla, zorunlu kullanıcı işlemlerini tek listede bildir. Gerçek kabul sağlanınca nihai APK ve sunucu paketini hazırla.
