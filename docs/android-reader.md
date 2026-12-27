@@ -24,3 +24,11 @@ Katalog aynı kaldığında 30 saniyelik kontrol artık sürücüyü kapatıp uy
 test_android_reader.Android içindeki test_slow_screen_and_catalog, test_stop_during_read ve test_expiry_and_reconnect yerel kontrollü ortamda geçti. İlk testteki 31 saniye yapay saat ilerlemesidir. Yeni saha ölçümü yok.
 
 ForInvest mobil inceleme adayıdır. Önceki OAuth erişimi mobil oturum ve otomatik okuma hakkını kanıtlamaz. Bu ortamın ağ geçidi ForInvest, Matriks, iDeal ve Google Play sayfalarına CONNECT 403 döndürdü. Deneme kapsamı, otomasyon izni ve gerçek alanlar doğrulanamadı. Gerçek Ubuntu sunucusuna yetkili bağlantı yok. Geliştirme ortamında /dev/kvm ve VMX/SVM görünmüyor. Üretim donanımı hakkında bu sonuçtan hüküm çıkarılamaz. Canlı geçiş kapalı kalır.
+
+## ForInvest için kontrollü uyarlama (03a08e7 sonrası)
+
+Yayımlanan izinlerle bulut kabuğundan Google uçlarına HTTP yanıtı alındı. Google Play destekli Android 28 sanal cihazında Play açıldı ancak Google sunucusuyla iletişim hatası verdi. Cihaz günlüğünde play.googleapis.com için UnknownHostException görüldü. ADB çevrimdışı kaldı. [ForInvest](https://play.google.com/store/apps/details?id=foreks.android) kurulamadı.
+
+backend/android_ui.py içindeki ForInvest sürücüsü Play yükleyicisini, önceden güvenilen APK bileşen özetlerini, ekran sahipliğini ve oturum durumunu kontrol eder. Yalnızca görünür listedeki tekil sembol satırını seçer. Gerçek sürümün dosya özetleri ve ekran alanları henüz doğrulanmadığı için canlı kullanım kapalıdır. Giriş ve doğrulama kullanıcıya aittir. Yetkili oturum, izinli otomasyon ve bağımsız fiyat doğrulaması gerekir.
+
+test_forinvest_ui ve test_android_reader.Android.test_device kapsamında altı kontrollü test geçti. Sentetik ekranlar gerçek alan kapsamı, fiyat doğruluğu, tarama hızı veya bildirim gecikmesini kanıtlamaz.
