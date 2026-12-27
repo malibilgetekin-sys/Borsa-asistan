@@ -3,17 +3,16 @@ import json
 import time
 from threading import Event
 from unittest.mock import patch
-from gemini_fixtures import snapshot
+from gemini_dev import session
 from alarms import evaluate
 import gemini_review as g
 
 
 def run():
     n=time.time_ns()//1000000
-    rows=snapshot(n)
+    client,rows=session()
     event=dict(source='TEST',timestamp=n,expires=n+60000,status='İZLE',scenarios=[{}])
     expected={'cycle':{'net avantaj TL':{'senaryo'},'lot artışı':{'senaryo'}}}
-    client=g.Reviewer(lambda q,r: r==rows and all(row.source=='TEST' for row in r))
     done=Event()
     responses=[]
     timings=[]

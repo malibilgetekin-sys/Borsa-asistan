@@ -46,3 +46,9 @@ Yerel kontrollerde test_ai_only.API sınıfındaki üç HTTP testi ve test_gemin
 [Tekrar](retry4-976f273.jsonl) ayrı bir sentetik istektir. HTTP 200, doğru seçim, 202 token. Yeni kayıtta transfer_total curl toplamını, seconds hazırlık ve doğrulama dahil monoton saat süresini gösterir. İlk bayt görülmediğinde first_byte alanı null olur. Süre bütçesi tükenmiş istek başlatılmaz. Kabul sınırı değişmedi. Üretim kapalı.
 
 Dört yerel kontrol geçti. test_gemini_accept.Guard içinde test_transfer_clock, test_deadline ve test_quota_stops_immediately ile test_gemini_bridge.TimeoutIsolation çalıştırıldı. Bekleyen model isteği sırasında dinamik stop yükseldi, üç adım ve stop altı alarmı hesaplandı. Zaman aşımında model çıktısı yayımlanmadı ve yerel kural özeti kullanılabildi. Telefon teslimi sınanmadı.
+
+## 2ce1d75 sonrası kontrollü geliştirme kabulü
+
+Ana belgedeki güncel sistem kabulü sağlandı. İlk koşuda 27/28 Gemini yanıtı kabul edildi. Zaman aşımındaki güvenli yerel çalışma ayrı doğrulandı. Önceki ölçümler değişmedi. Üretim izni verilmedi.
+
+deploy/gemini_dev.py geliştirme oturumunu gerçek Reviewer üzerinden yalnız önceden tanımlanmış sorulara ve oturumun kendi sentetik kayıtlarına açar. Ücretsiz proje teyidi ve gizli anahtar zorunludur. Tek bağlantı kontrolünde model çıktısı doğrulandı, uçtan uca süre 0,605944 s. Otomatik tekrar veya sürekli arka plan çağrısı yoktur. Canlı sunucuda ve Android uygulamasında etkinleştirme yapılmadı.

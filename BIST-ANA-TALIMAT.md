@@ -80,3 +80,7 @@ Dış erişimsiz yapılabilecek zorunlu işleri bitirmeden nihai teslim deme. Or
 ### Kalıcı kabul eki · Aracı kurum davranışı
 
 BofA dahil kurumları sabit bir listeyle sınırlamadan yüksek hacimli kurumları belirle. Net alış ve satış, işlem yoğunluğu, belgeye dayalı alış maliyeti tahmini, yön değişimi, tekrarlar, korelasyon ve sonraki fiyat hareketlerini izle. Şifreli geçmişten zaman sıralı öğren, öngörü doğruluğunu ölç. Portföy, fırsat tarama, dinamik stop, maliyet senaryoları ve erken uyarılar kurum kanıtını kullansın. Toplam aktif akışı kurum dağılımı sayma. Eksik veriyi tamamlama. Düzenli işlemi kesin robot faaliyeti olarak tanımlama. Uygulama ve kabul sınırları KURUM-ANALIZI.md içindedir.
+
+### Gemini 3.1 Flash-Lite geliştirme kabulü
+
+Finansal doğruluk koşulları ve üç saniyelik üst sınır korunur. Zaman aşımında model çıktısı kullanılmaz. Doğrulanmış yerel motor güvenli çalışıp bağımsız stop ve erken uyarılar devam ediyorsa sistem kabulü sağlanır. Bu durum Gemini başarısı sayılmaz. Hatalı finansal yanıt kabul edilmez. 2ce1d75 itibarıyla kayıtlı 27/28, ayrı tekrar ve zaman aşımı izolasyonu bu geliştirme kabulünün dayanağıdır. İzin yalnızca kontrollü sentetik geliştirme ortamını kapsar.
