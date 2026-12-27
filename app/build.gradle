@@ -14,7 +14,7 @@ android {
         } else {
             resValue 'string', 'app_label', 'Borsa Asistanı'
         }
-        versionCode (project.hasProperty('readerTrial') ? 17 : 16)
+        versionCode (project.hasProperty('readerTrial') ? 18 : 16)
         versionName (project.hasProperty('readerTrial') ? '2.2-ForInvest-test' : '2.2')
     }
 }

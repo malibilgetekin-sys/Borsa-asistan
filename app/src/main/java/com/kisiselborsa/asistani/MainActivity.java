@@ -1157,7 +1157,7 @@ public class MainActivity extends Activity {
             new AlertDialog.Builder(this).setTitle("ForInvest · cihaz testi").setView(choice)
                 .setMessage(getString(R.string.reader_scope)+"\n\n60 saniye içinde ilk detayı açın. Geçiş için listeye dönün. Süre dolmadan testi bitirin.")
                 .setNegativeButton("Vazgeç",null)
-                .setPositiveButton(ForInvestReader.enabled()?"Okumayı başlat":"Erişilebilirlik ayarları",(d,w)->{
+                .setPositiveButton(ForInvestReader.enabled()?"Kabul et ve başlat":"Kabul et ve ayarları aç",(d,w)->{
                     if(!ForInvestReader.enabled()){
                         try{startActivity(new Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS));}
                         catch(ActivityNotFoundException e){result.setText("Erişilebilirlik ayarları açılamadı.");}
