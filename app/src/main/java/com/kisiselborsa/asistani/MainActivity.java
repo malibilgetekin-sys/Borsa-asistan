@@ -1144,11 +1144,36 @@ public class MainActivity extends Activity {
                 }
             }.run();
         }));
-        f.addView(button("Durdur",()->{depthSession++;result.setText("Döngü durdu.");}));
+        f.addView(button("Durdur",()->{depthSession++;ForInvestReader.stop();result.setText("Döngü durdu.");}));
+        f.addView(button("ForInvest · yerel okuma",()->{
+            ++depthSession;
+            new AlertDialog.Builder(this).setTitle("ForInvest ekran okuması")
+                .setMessage(getString(R.string.reader_scope)+"\n\nYalnızca açık portföy hisseleri için 60 saniye. Önce ForInvest’e giriş yapın. Başlattıktan sonra hisse detayını açıp 5 saniye içinde buraya dönerek sonucu alın.")
+                .setNegativeButton("Vazgeç",null)
+                .setPositiveButton(ForInvestReader.enabled()?"Okumayı başlat":"Erişilebilirlik ayarları",(d,w)->{
+                    if(!ForInvestReader.enabled()){
+                        try{startActivity(new Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS));}
+                        catch(ActivityNotFoundException e){result.setText("Erişilebilirlik ayarları açılamadı.");}
+                        return;
+                    }
+                    java.util.Set<String> allowed=new java.util.HashSet<>();
+                    JSONObject master=catalog(this);
+                    for(int i=0;i<items.length();i++){
+                        JSONObject row=items.optJSONObject(i);
+                        if(row==null)continue;
+                        String symbol=row.optString("code");
+                        if(ShareCatalog.check(master,symbol,System.currentTimeMillis()).isEmpty())allowed.add(symbol);
+                    }
+                    result.setText(ForInvestReader.start(allowed)
+                        ?"ForInvest’te hisse detayını açın. Kilitlemek okumayı durdurur."
+                        :"Başlatılamadı. Play kurulumunu, pay kataloğunu ve portföyü kontrol edin.");
+                }).show();
+        }));
+        f.addView(button("Okumayı bitir ve sonucu göster",()->{++depthSession;result.setText(ForInvestReader.finish());}));
         f.addView(result);
         ScrollView scroll=new ScrollView(this);scroll.addView(f);
         AlertDialog dialog=new AlertDialog.Builder(this).setTitle("Portföy derinliği").setView(scroll).setNegativeButton("Kapat",null).create();
-        dialog.setOnDismissListener(d->depthSession++);
+        dialog.setOnDismissListener(d->{depthSession++;ForInvestReader.stop();});
         dialog.show();
     }
     private void scanDialog(){

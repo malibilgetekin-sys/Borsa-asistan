@@ -32,3 +32,11 @@ Yayımlanan izinlerle bulut kabuğundan Google uçlarına HTTP yanıtı alındı
 backend/android_ui.py içindeki ForInvest sürücüsü Play yükleyicisini, önceden güvenilen APK bileşen özetlerini, ekran sahipliğini ve oturum durumunu kontrol eder. Yalnızca görünür listedeki tekil sembol satırını seçer. Gerçek sürümün dosya özetleri ve ekran alanları henüz doğrulanmadığı için canlı kullanım kapalıdır. Giriş ve doğrulama kullanıcıya aittir. Yetkili oturum, izinli otomasyon ve bağımsız fiyat doğrulaması gerekir.
 
 test_forinvest_ui ve test_android_reader.Android.test_device kapsamında altı kontrollü test geçti. Sentetik ekranlar gerçek alan kapsamı, fiyat doğruluğu, tarama hızı veya bildirim gecikmesini kanıtlamaz.
+
+## Aynı telefonda Android 16 yerel önizlemesi
+
+Emülatör sürücüsünden bağımsız ForInvestReader, BIST uygulaması arka plandayken yalnızca ön plandaki foreks.android erişilebilirlik olaylarına bakar. Android ayarındaki hizmet izni tek başına okumayı başlatmaz. Sağlayıcının izin verdiği durumda Portföy derinliği → ForInvest · yerel okuma üzerinden izin verin. ForInvest oturumunu kendiniz açın. Asistandan okumayı başlatıp ForInvest hisse detayına geçin. Son okunabilir olaydan itibaren beş saniye içinde geri dönüp Okumayı bitir ve sonucu göster seçeneğini kullanın. Durdur, pencereyi kapatma, ekran kapanması ve 60 saniyelik süre sonu oturumu temizler. Sistem ayarlarından hizmeti kapatabilirsiniz.
+
+Yalnızca geçerli katalogdaki portföy sembolleri kabul edilir. Hisse, Son Fiyat, Alış, Satış ve Hacim (Lot) için ikili etiket/değer düğümleri beklenir. Bu yapı sentetik kabul örneğidir, gerçek ForInvest arayüzü henüz gözlemlenmedi. Play yükleyici kaydı ve güncelleme zamanı kontrolü imza veya ekran şeması doğrulaması sağlamaz. Okunan metin cihazda işlenir, kalıcı kayıt ve dışarıya aktarım yapılmaz. Erişilebilirlik ağacında sunulmayan veya hassas içerik için ekran görüntüsü, OCR veya kilit aşma yolu kullanılmaz.
+
+Hizmet hisselere dokunmaz ve kimlik bilgisi girmez. ForInvest arka planda, ekran kapalı veya kilitliyken bu yöntemden sürekli veri beklenmemelidir. Ekran zaman damgası, lisans, uygulama sürümü, bağımsız kaynak ve alanlar doğrulanmadan ScreenGate, stop, Gemini veya diğer motorlara bağlanmaz. Kademe, kurum ve işlem verileri fiziksel cihazda doğrulanmadı.
