@@ -64,3 +64,9 @@ Teknik referanslar
 - https://developer.android.com/media/grow/media-projection
 - https://developer.android.com/reference/android/media/projection/MediaProjection
 - https://developers.google.com/ml-kit/vision/text-recognition/v2/android
+
+### OCR sürüm kodu 20 · beyaz ekran düzeltmesi
+
+19'da OcrActivity.onCreate, ScrollView içindeki formu pencereye eklemiyordu. API 36 Robolectric testinde android.R.id.content altında beklenen 1 yerine 0 görünümle hata yeniden üretildi. setContentView(scroll) eklendi. Sistem çubukları, kamera kesiti ve klavye için iç boşluk uygulanıyor. ML Kit okuyucusu ScreenSession.onStartCommand içinde paylaşım izninden sonra açılır.
+
+Robolectric 4.16.1, API 36, test JVM 21 ile OcrActivityTest içindeki iki test geçti. İlk açılış, FLAG_SECURE, hatalı giriş, Activity yeniden oluşturma, izin iptali ve Play yükleyicisi simüle edildiğinde sistem paylaşım isteğinin gönderilmesi kontrol edildi. Test komutu JDK 21 ile `gradle -PbistMigration=true -Pprojection :app:testDebugUnitTest --tests '*OcrActivityTest'`. Gerçek izin penceresi, ekran yakalama ve OCR doğruluğu cihazda doğrulanmadı.

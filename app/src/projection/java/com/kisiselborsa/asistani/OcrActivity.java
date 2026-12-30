@@ -23,7 +23,16 @@ public final class OcrActivity extends Activity {
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
         ScrollView scroll=new ScrollView(this);
         LinearLayout form=new LinearLayout(this);
-        form.setPadding(32,80,32,80);
+        int pad=Math.round(16*getResources().getDisplayMetrics().density);
+        form.setPadding(pad,pad,pad,pad);
+        if(Build.VERSION.SDK_INT>=30){
+            scroll.setOnApplyWindowInsetsListener((view,insets)->{
+                android.graphics.Insets edges=insets.getInsets(android.view.WindowInsets.Type.systemBars()
+                    |android.view.WindowInsets.Type.displayCutout()|android.view.WindowInsets.Type.ime());
+                view.setPadding(edges.left,edges.top,edges.right,edges.bottom);
+                return insets;
+            });
+        }
         form.setOrientation(LinearLayout.VERTICAL);
         scroll.addView(form);
         TextView tip=new TextView(this);
@@ -43,6 +52,7 @@ public final class OcrActivity extends Activity {
         result=new TextView(this);
         result.setSaveEnabled(false);
         form.addView(result);
+        setContentView(scroll);
         start.setOnClickListener(v->{
             if(Build.VERSION.SDK_INT<34){input.setError("Tek uygulama paylaşımı için güncel Android gerekir.");return;}
             if(ScreenSession.running){input.setError("Önce açık oturumu durdurun.");return;}

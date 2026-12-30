@@ -5,6 +5,8 @@ android {
     sourceSets.main.java.srcDir(projection ? 'src/projection/java' : 'src/legacy/java')
     if (!projection) sourceSets.main.res.srcDir "src/legacy/res"
     if (projection) {
+        sourceSets.test.java.srcDir "src/projectionTest/java"
+        testOptions.unitTests.includeAndroidResources = true
         sourceSets.main.manifest.srcFile 'src/projection/AndroidManifest.xml'
     }
     namespace 'com.kisiselborsa.asistani'
@@ -20,12 +22,16 @@ android {
         } else {
             resValue 'string', 'app_label', 'Borsa Asistanı'
         }
-        versionCode (projection ? 19 : project.hasProperty('readerTrial') ? 18 : 16)
-        versionName (projection ? '2.2-OCR-test' : project.hasProperty('readerTrial') ? '2.2-ForInvest-test' : '2.2')
+        versionCode (projection ? 20 : project.hasProperty('readerTrial') ? 18 : 16)
+        versionName (projection ? '2.2-OCR-test.2' : project.hasProperty('readerTrial') ? '2.2-ForInvest-test' : '2.2')
     }
 }
 
 dependencies {
+    if (projection) {
+        testImplementation "junit:junit:4.13.2"
+        testImplementation "org.robolectric:robolectric:4.16.1"
+    }
     if (projection) implementation 'com.google.mlkit:text-recognition:16.0.1'
     implementation 'com.google.firebase:firebase-messaging:24.1.1'
 }
