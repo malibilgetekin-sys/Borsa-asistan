@@ -105,8 +105,9 @@ final class OcrRows {
     static void inspect(TrialPage page,String line){
         if(!publicLink(line))page.quote.inspect(line);
     }
+    // ML Kit may render the arrow as a standalone t. Never infer direction.
     private static final Pattern CHANGE=Pattern.compile(
-        "^("+TrialPage.PRICE+")\\s*[↑↓+-]?\\s*%\\s*[+-]?[0-9]{1,3},[0-9]{2}$");
+        "^("+TrialPage.PRICE+")(?:\\s*[↑↓+-]?\\s*|\\s+t\\s+)%\\s*[+-]?[0-9]{1,3},[0-9]{2}$");
     private static final Pattern AMOUNT=Pattern.compile(
         "(?iu)^(Adet|Hacim) ([1-9][0-9]{0,2}(?:[.][0-9]{3}){1,4}|[1-9][0-9]{0,14})$");
 

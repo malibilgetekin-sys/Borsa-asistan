@@ -49,6 +49,11 @@ public class ForInvestLayoutTest {
         System.out.println(data);
         line(29,1700,"Hacim");line(526,1700,"123");
         assert read().contains("O05");
+        header("ABCDE","23,450");
+        words.set(2,new OcrRows.Word("t",195,151,24));
+        assert read().contains("23,450");
+        words.set(2,new OcrRows.Word("1",195,151,24));
+        assert !read().contains("23,450");
         header("ABCDE","23,45O");
         line(25,390,"23,450");
         assert !read().contains("23,450");
