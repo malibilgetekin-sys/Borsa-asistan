@@ -72,3 +72,23 @@ deploy/fi_capacity.py ile yüz tekrarlı sentetik, bellekte eşleştirme testi. 
 |576|5,8458|11,1734|
 
 Model bağlantı göstergesi son 60 saniyede kurulu model özetiyle doğrulanmış bir kanıt seçimini ifade eder. Sürekli erişim garantisi vermez. Bildirim testi eski gönderim onayının güncellenen kritik alarmı silmemesini sınar. Gerçek Firebase teslimatı ve gerçek model yanıtı doğrulanmadı.
+
+## TradeOnline ile ücretsiz izleme kararı
+
+Önceki ağ erişimi bulgularına ek olarak aşağıdaki resmî mağaza kayıtlarına erişildi. Banka ve borsa web belgeleri ile mağaza ekran görselleri ağ geçidinde 403 verdi. Bu inceleme kişisel hesap yetkilerini veya ölçülmüş gecikmeyi doğrulamaz.
+
+* [VakıfBank TradeOnline](https://play.google.com/store/apps/details?id=com.foreks.android.vakifbank&hl=tr&gl=TR) öncelikli görüntüleme kaynağıdır. Vakıf Yatırım Menkul Değerler A.Ş. açıklaması, hisse işlemlerine açık yatırım hesabıyla TradeOnline oturumu açan müşterilere ücretsiz anlık Karma Düzey 1 (Pay ve VİOP) ile tüm endeksleri bildiriyor. Sayfam üzerinden fiyat, alış/satış, hacim, derinlik, kademe analizi, takas ve kurum dağılımı ekranları ile fiyat/haber uyarıları tanıtılıyor. Ücretsiz hacmin gecikmesi, gerçekleşen işlemler, 10/15/20/25 çift taraflı derinlik, AKD ve canlı AKDE hakları ayrı ayrı doğrulanmalı. Kademe analizi emir defteri değildir. Bankanın fiyat alarmı dinamik stop yerine geçmez.
+* [Vakıf Yatırım Mobil](https://play.google.com/store/apps/details?id=com.genex.mobil.vakifyatirim&hl=tr&gl=TR) kendi müşterilerine ücretsiz Karma Düzey 1 bildiriyor. Ayrı müşteri statüsü varsayılmamalı. [Midas](https://play.google.com/store/apps/details?id=com.getmidas.app&hl=tr&gl=TR) ücretsiz canlı takip bildiriyor. İki kaynakta da otomatik kullanım hakkı veya ek derinlik bu açıklamalarla kanıtlanmıyor. Yeni hesap veya paket önerilmiyor.
+* ForInvest'e özel geliştirme duraklatıldı. OCR ve imzalı test paketi ca62542 kaydında korunuyor. Sunucu OAuth yetkileri mobil abonelikten bağımsız doğrulanmalı. Kurulu hizmetlerin durumu bu incelemede değiştirilmedi.
+
+### Teknik sınırlar ve sonraki doğrulama
+
+Android projeksiyon sürümünde manifest ve OcrActivity yalnız foreks.android kurulumunu denetliyor. Bu kontrol seçilen pencerenin kimliğini doğrulamaz. TradeOnline'ın paket adı com.foreks.android.vakifbank. Ortak ad parçası aynı ekran şemasını veya otomasyon iznini kanıtlamaz. Paket adını değiştirmek yeterli olmaz. ScreenSession kilit ve ekran kapanışında durur, oturumu 60 saniye ile sınırlar. [MediaProjection](https://developer.android.com/media/grow/media-projection) dokunma komutu sağlamaz. Banka girişi, emir ve hesap ekranları kapsam dışıdır. Sıralı ekran gezintisi eşzamanlı tarama sağlamaz.
+
+İzinli, salt okunur makine akışı varsa backend/server.py main(decoder) ve backend/feed.py LicensedStream korunarak bağlanabilir. Sağlayıcının veri sözlüğü, otomatik analiz izni, zaman damgası, lot ve tutar birimleri, güncellik, sıra kaybı davranışı, abonelik ve hız sınırları doğrulanmadan akış açılmaz. Gecikmeli, kesilmiş veya belirsiz kayıtlarla yeni sinyal üretilmez. KAP ve finansal kayıtlar fiyat akışını ikame etmez. Gerçek zamanlı takip, tarama kapasitesi ve kilitli telefon bildirimi henüz doğrulanmadı.
+
+### Resmî desteğe hazır soru
+
+Mağazada belirtilen iletişim adresi tradeonline@vakifbank.com.tr. Mesaj gönderilmedi.
+
+> Merhaba, TradeOnline ücretsiz Karma Düzey 1 kapsamında payların son fiyatı, alış/satış, işlem adedi ve TL hacmi hangi gecikmeyle sunuluyor? Gerçekleşen işlemler, 10/15/20/25 alış ve satış derinliği, AKD ve AKDE hangi kapsamda? Emir iletimi veya yeniden dağıtım olmadan yalnız kişisel analiz ve alarm için ücretsiz salt okunur API, akış, dışa aktarım veya belgelenmiş sembol/sekme bağlantısı var mı? Android'de yalnız piyasa ekranlarını cihaz içinde OCR ile otomatik okumaya ve kişisel sunucuda gösterimsiz analize izin veriliyor mu? Varsa eşzamanlı sembol, sorgu, saklama sınırları ve resmî belgeleri paylaşabilir misiniz? Herhangi bir paket aktivasyonu veya ücretli işlem talep etmiyorum.
