@@ -20,14 +20,14 @@ public final class ScreenSession extends Service {
     static boolean running;
     static String report="Oturum yok.";
     private final Handler ui=new Handler(Looper.getMainLooper());
-    private final Map<String,String> samples=new LinkedHashMap<>();
-    private final Set<String> symbols=new HashSet<>();
+    private final OcrReport summary=new OcrReport();
+    private final Set<String> symbols=new LinkedHashSet<>();
     private MediaProjection projection;
     private VirtualDisplay display;
     private ImageReader reader;
     private TextRecognizer ocr;
     private long started,last;
-    private int levels,frames;
+    private int levels;
     private java.nio.ByteBuffer pixels;
     private boolean busy,closed,registered,visible=true;
     private final BroadcastReceiver lock=new BroadcastReceiver(){
@@ -108,7 +108,7 @@ public final class ScreenSession extends Service {
                     if(!open()){end("Ekran kilitlendi.",true);return;}
                     if(!task.isSuccessful()){end("OCR çalıştırılamadı.",false);return;}
                     if(visible && SystemClock.elapsedRealtime()-started<60000)read(task.getResult(),now);
-                }catch(RuntimeException e){status("Alanlar ayrıştırılamadı.");}
+                }catch(RuntimeException e){summary.error("OCR biçimi çözülemedi.");status("Kare atlandı.");}
                 finally{busy=false;bmp.recycle();}
             });
         }catch(RuntimeException e){end("Kare alınamadı.",false);}
@@ -120,30 +120,24 @@ public final class ScreenSession extends Service {
                 Rect b=e.getBoundingBox();
                 if(b!=null&&b.height()>0)words.add(new OcrRows.Word(e.getText(),b.left,b.centerY(),b.height()));
             }
-        frames++;
-        if(words.isEmpty()){status("Okunabilir metin yok. Korumalı ekran olabilir.");return;}
-        TrialPage page=OcrRows.parse(words,symbols);
-        if(page.quote.blocked()){end("Hassas veya gecikmeli ekran. Okuma durdu.",true);return;}
-        String code=page.fields.get("Hisse");
-        if(code==null||!symbols.contains(code)||!page.detail(code)){
-            status("Tekil Hisse/Sembol etiketi eşleşmedi.");return;
+        TrialPage page=new TrialPage();
+        for(String line:text.getText().split("\n"))page.quote.inspect(line);
+        if(!page.quote.sensitive()&&!page.quote.oversized()){
+            if(words.size()>450){end("OCR kelime sınırı aşıldı. Okuma durdu.",true);return;}
+            page=OcrRows.parse(words,symbols);
+            for(String line:text.getText().split("\n"))page.quote.inspect(line);
         }
-        for(Map.Entry<String,String> entry:page.report(code,levels).entrySet()){
-            String value=entry.getValue(), key=code+"/"+entry.getKey();
-            if(!samples.containsKey(key)||!value.contains("okunamadı")&&!value.contains("tutarsız"))
-                samples.put(key,code+" · "+(time-started)/1000+" sn · "+value);
+        if(!summary.accept(page,symbols,levels,(time-started)/1000)){
+            end(page.quote.sensitive()?"Hassas ekran eşleşti. Okuma durdu. Örnekler silindi.":"OCR metin sınırı aşıldı. Okuma durdu.",true);
+            return;
         }
-        status("Kod eşleşti. Sayıları ekrandan kontrol edin.");
+        status(page.quote.delayed()?"GECİKMELİ · Test sürüyor.":"Güncellik doğrulanmadı. Test sürüyor.");
     }
-    private void status(String message){
-        StringBuilder b=new StringBuilder("OCR testi · doğrulanmamış geçmiş örnekler\n"+frames+" kare · "+message);
-        for(String s:samples.values())b.append("\n\n").append(s);
-        report=b.toString();
-    }
+    private void status(String message){report=summary.render(symbols,message);}
     private void end(String message,boolean discard){
         if(closed)return;
         closed=true;
-        if(discard)samples.clear();
+        if(discard)summary.discard();
         status(message);
         ui.removeCallbacksAndMessages(null);
         pixels=null;
@@ -155,12 +149,23 @@ public final class ScreenSession extends Service {
         running=false;
         stopForeground(STOP_FOREGROUND_REMOVE);
         stopSelf();
-        samples.clear();
-        expire(++generation);
+        summary.discard();
+        long id=++generation;
+        expire(id);
+        if(started!=0){
+            String safeReport=report;
+            Context context=getApplicationContext();
+            OcrArchive.io.execute(()->{
+                try{OcrArchive.save(context,safeReport);}
+                catch(Exception e){ui.post(()->{
+                    if(!running&&generation==id)report+="\nRapor şifreli geçmişe kaydedilemedi.";
+                });}
+            });
+        }
     }
     private static void expire(long id){
         new Handler(Looper.getMainLooper()).postDelayed(()->{
-            if(!running && generation==id)report="Rapor süresi doldu.";
+            if(!running && generation==id)report="Önizleme kapandı. Kayıtlar için test geçmişini açın.";
         },120000);
     }
     private static long generation;

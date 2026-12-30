@@ -49,6 +49,12 @@ final class TrialPage {
             }
         }
         parts.put("Fiyat",out.toString());
+        parts.putAll(tables(levels));
+        return parts;
+    }
+    Map<String,String> tables(int levels){
+        Map<String,String> parts=new LinkedHashMap<>();
+        if(duplicate || quote.sensitive() || quote.oversized())return parts;
         for(String type:new String[]{"Kademe","AKD","AKDE"}){
             boolean book=type.equals("Kademe");
             String[] header=book?new String[]{"Alış Lot","Alış","Satış","Satış Lot"}:

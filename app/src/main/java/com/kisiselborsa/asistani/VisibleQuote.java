@@ -6,14 +6,21 @@ import java.util.regex.Pattern;
 /** Untrusted accessibility observations. Never a market data source by themselves. */
 final class VisibleQuote {
     private static final Pattern SENSITIVE = Pattern.compile(
-        "giriş|şifre|parola|doğrula|\\bpin\\b|otp|login|password|emir|order|hesap|portföy|bakiye|alım satım|gecikmeli|delayed",
+        "giriş|şifre|parola|doğrula|\\bpin\\b|otp|login|password|emir|order|hesap|portföy|bakiye|alım satım",
         Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE);
     private static final List<String> LABELS = Arrays.asList("Hisse","Son Fiyat","Alış","Satış","Hacim (Lot)");
     private final Map<String,String> values = new HashMap<>();
-    private boolean denied;
+    private static final Pattern DELAY=Pattern.compile("gecikme|gecikmeli|delayed|delay|gecikmiş",Pattern.CASE_INSENSITIVE|Pattern.UNICODE_CASE);
+    private boolean denied, sensitive, delayed, oversized;
+    boolean sensitive(){return sensitive;}
+    boolean delayed(){return delayed;}
+    boolean oversized(){return oversized;}
 
     void inspect(String text) {
-        if (text.length()>256 || SENSITIVE.matcher(text).find()) denied=true;
+        sensitive |= SENSITIVE.matcher(text).find();
+        delayed |= DELAY.matcher(text).find();
+        oversized |= text.length()>256;
+        denied |= sensitive || oversized || delayed;
     }
 
     void pair(String label,String value) {

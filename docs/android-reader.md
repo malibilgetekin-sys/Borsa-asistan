@@ -70,3 +70,13 @@ Teknik referanslar
 19'da OcrActivity.onCreate, ScrollView içindeki formu pencereye eklemiyordu. API 36 Robolectric testinde android.R.id.content altında beklenen 1 yerine 0 görünümle hata yeniden üretildi. setContentView(scroll) eklendi. Sistem çubukları, kamera kesiti ve klavye için iç boşluk uygulanıyor. ML Kit okuyucusu ScreenSession.onStartCommand içinde paylaşım izninden sonra açılır.
 
 Robolectric 4.16.1, API 36, test JVM 21 ile OcrActivityTest içindeki iki test geçti. İlk açılış, FLAG_SECURE, hatalı giriş, Activity yeniden oluşturma, izin iptali ve Play yükleyicisi simüle edildiğinde sistem paylaşım isteğinin gönderilmesi kontrol edildi. Test komutu JDK 21 ile `gradle -PbistMigration=true -Pprojection :app:testDebugUnitTest --tests '*OcrActivityTest'`. Gerçek izin penceresi, ekran yakalama ve OCR doğruluğu cihazda doğrulanmadı.
+
+### Sürüm kodu 21 · KTLEV durma nedenleri ve test geçmişi
+
+20'de ScreenSession.read, VisibleQuote.blocked() doğru olduğunda tek mesajla duruyordu. VisibleQuote.inspect hassas kelime, gecikme ve uzun metin için aynı bayrağı ayarlıyordu. VisibleQuote.pair tekrarlanan etiketler için de o bayrağı ayarlıyordu. Onuncu kareye özel bir durdurma kuralı yoktu. Telefonda hangi ifadenin eşleştiğini eski mesajdan çıkarmak mümkün değildir.
+
+21'de yalnızca MediaProjection test raporu gecikme işaretli kareleri gösterebilir. Geleneksel önizleme ve ekranın genel doğrulaması bu kareleri reddetmeye devam eder. Gecikme ibaresinin görülmemesi canlılık kanıtı sayılmaz. Hassas ekran eşleşmesi, gecikme ibaresinden önce kontrol edilir ve oturum örnekleri bırakılır. Yalnız durma tanısı kalır. Tekrarlanan veya uyuşmayan alanlar ayrıştırma hatası olarak sayılır. Gecikme sayısı yakalama gecikmesi ölçümü değildir. Ayrıştırma hatası sayısı hatalı alanlardan dolayı kare sayısından fazla olabilir.
+
+Fiyat, hacim, kademe, AKD ve AKDE satırları kendi son okunabilen karelerinin oturum içi saniyesini taşır. Bu süre borsa zamanı değildir. Farklı anların sonuçları tek piyasa kaydı olarak kullanılmaz. Hacim için lot cinsinden tam sayı beklenir. Alan yoksa sıfır gösterilmez. Tabloların eksik kademeleri tamamlanmaz. Test raporu portföye, analize, alarm motoruna, Gemini'ye ve sunucuya iletilmez.
+
+Raporlar için ekran okuma testinde “Test geçmişi · son 5 oturum” seçilir. Geçmiş ayrı Android Keystore anahtarıyla AES-GCM kullanılarak uygulamanın yedekleme dışı alanına yazılır. Ham ekran görüntüsü veya tüm OCR metni saklanmaz. Oturum sonunda son beş rapor tutulur. Uygulamayı kaldırmak veya verileri silmek bu geçmişi kaybettirir. Ekran kilidi ve hassas ekran korumaları geçerlidir.

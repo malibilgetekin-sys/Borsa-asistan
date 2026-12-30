@@ -36,7 +36,7 @@ public final class OcrActivity extends Activity {
         form.setOrientation(LinearLayout.VERTICAL);
         scroll.addView(form);
         TextView tip=new TextView(this);
-        tip.setText("ForInvest · yerel OCR testi (60 saniye)\n\nÖnce ForInvest’e giriş yapıp izinli fiyat ekranını açın. Android seçiminde yalnızca ForInvest uygulamasını paylaşın. Tek uygulama seçeneği yoksa iptal edin. Android seçilen uygulamanın kimliğini bize bildirmez.\n\nGörüntüler cihazda işlenir. Giriş, emir veya hesap sayfalarını açmayın. Hisse ve sekmeleri kendiniz değiştirin. Kilit, sistemin durdurma düğmesi veya aşağıdaki düğme okumayı sonlandırır. Sonuçlar canlı veri değildir.");
+        tip.setText("ForInvest · yerel OCR testi (60 saniye)\n\nÖnce ForInvest’e giriş yapıp izinli fiyat ekranını açın. Android seçiminde yalnızca ForInvest uygulamasını paylaşın. Tek uygulama seçeneği yoksa iptal edin. Android seçilen uygulamanın kimliğini bize bildirmez.\n\nGörüntüler cihazda işlenir. Giriş, emir veya hesap sayfalarını açmayın. Hisse ve sekmeleri kendiniz değiştirin. Kilit, sistemin durdurma düğmesi veya aşağıdaki düğme okumayı sonlandırır. Gecikmeli veriler yalnızca test içindir. Son 5 rapor cihazda şifreli tutulur. Görüntüler kaydedilmez.");
         form.addView(tip);
         EditText input=new EditText(this);
         input.setHint("Bir veya iki kod · EFOR KTLEV");
@@ -49,6 +49,26 @@ public final class OcrActivity extends Activity {
         end.setText("Paylaşımı durdur");
         end.setOnClickListener(v->stopService(new Intent(this,ScreenSession.class)));
         form.addView(end);
+        Button history=new Button(this);
+        history.setText("Test geçmişi · son 5 oturum");
+        history.setOnClickListener(v->{
+            history.setEnabled(false);
+            OcrArchive.io.execute(()->{
+                String value;
+                try{value=OcrArchive.history(getApplicationContext());}
+                catch(Exception e){value="Şifreli raporlar okunamadı.";}
+                String saved=value;
+                ui.post(()->{
+                    history.setEnabled(true);
+                    if(isFinishing()||isDestroyed())return;
+                    android.app.AlertDialog dialog=new android.app.AlertDialog.Builder(this)
+                        .setTitle("Yerel OCR testleri").setMessage(saved).setPositiveButton("Kapat",null).create();
+                    dialog.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+                    dialog.show();
+                });
+            });
+        });
+        form.addView(history);
         result=new TextView(this);
         result.setSaveEnabled(false);
         form.addView(result);
