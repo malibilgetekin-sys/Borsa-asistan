@@ -48,3 +48,19 @@ Bu testte önceki beş saniyelik önizleme yerine tek oturum içinde 60 saniyeli
 Portföy derinliği → ForInvest · yerel okuma. İlk kodu yazın. İsteğe bağlı tek geçiş için ikinci kodu yazıp kutuyu işaretleyin. İlk hisse detayını açın. Erişilebilen kademe, AKD ve AKDE ekranlarına geçin. Geçiş testi için iki kodu da gösteren İzleme Listem, İzleme Listesi veya Favorilerim ekranına dönün. İlk detay eşleşmişse yalnızca ikinci kodun tekil, doğrudan tıklanabilir metin düğümüne bir kez basılır. Hedef kendiliğinden açılmazsa elle açmayın. Süre dolmadan asistana dönüp Okumayı bitir ve sonucu göster düğmesine basın. Zaman, ekran olayı gözlem anıdır. Kullanıcının arada yaptığı manuel geçişler ölçümü geçersiz kılabilir.
 
 Deneysel düzen, Hisse veya Sembol etiketini ve aynı kapsayıcıdaki değer çiftlerini bekler. Kademe başlığı Alış Lot / Alış / Satış / Satış Lot, kurum başlığı Kurum / Alış / Satış olarak sınanır. AKD ve AKDE birlikte görünüyorsa kurum türü tahmin edilmez. Kısmi satırlar, bilinmeyen biçimler, güvenlik nedeniyle atlanan ekranlar ve hata mesajları test bulgusudur. Fiziksel cihazda doğrulanmamıştır.
+
+## Android 16 için MediaProjection cihaz denemesi
+
+`gradle -PbistMigration=true -Pprojection :app:assembleRelease` ile üretilen sürüm kodu 19, önceki testin paketini ve imza kimliğini kullanır. Orijinal APK ve eski okuyucu ayrı tutulur. Bu derlemede erişilebilirlik hizmeti yoktur. Google ML Kit Latin 16.0.1 modeli pakettedir. Ekran kareleri sunucuya veya Gemini'ye aktarılmaz. SDK kullanım tanılaması ve mevcut uygulamanın ağ özellikleri ayrı konulardır.
+
+1. Sağlayıcı izin veriyorsa Play'den yüklü ForInvest'te önceden oturum açıp piyasa detayını gösterin. Giriş, hesap ve emir ekranlarını paylaşmayın.
+2. Asistanda Portföy derinliği → kademe seçimi → ForInvest · ekran okuma testi. Sunucu anahtarı gerekmez. Bir veya iki kod yazın. Android seçicisinde yalnız ForInvest'i paylaşın. Tüm ekran seçiliyse iptal edin. Kaynak paketini MediaProjection otomatik doğrulayamaz.
+3. 60 saniyede fiyat, derinlik, AKD ve AKDE sekmelerini elle açın. Sonuç için asistana dönüp paylaşımı durdurun. Aynı oturumda farklı zamanlarda okunan örneklerin zamanları oturum başlangıcına göredir. Her örnek tek kareden gelir. Rapor oturumdan sonra yaklaşık iki dakika bellekte kalır. Ekran kapandığında yakalama sürmez.
+4. Başlık ve rakamları kaynak ekranla karşılaştırın. Etiketler, Türkçe sayı biçimi ve satır hizası uyuşmazsa eksik sonuç çıkabilir. Korumalı içerik boş dönebilir. Oturum onayı tekrar kullanılamaz. MediaProjection başka uygulamaya dokunma yetkisi vermez. Doğrulanmış ForInvest sembol bağlantısı yoktur. Otomatik geçiş yapılmaz.
+
+Kapsam yalnız ekran okuma denemesidir. OCR, piyasa zamanını ve canlılığı doğrulamaz. Sinyal, stop, bildirim, portföy, Gemini ve kalıcı kayıt akışına girmez. OcrRowsTest sentetik sözcük konumları ve etiketler kullanır. Cihazdaki görüntü tanıma, hız, izinler, Play Protect ve gerçek piyasa doğruluğu sınanmamıştır.
+
+Teknik referanslar
+- https://developer.android.com/media/grow/media-projection
+- https://developer.android.com/reference/android/media/projection/MediaProjection
+- https://developers.google.com/ml-kit/vision/text-recognition/v2/android

@@ -1,6 +1,12 @@
 plugins { id 'com.android.application' }
 
+def projection = project.hasProperty('projection')
 android {
+    sourceSets.main.java.srcDir(projection ? 'src/projection/java' : 'src/legacy/java')
+    if (!projection) sourceSets.main.res.srcDir "src/legacy/res"
+    if (projection) {
+        sourceSets.main.manifest.srcFile 'src/projection/AndroidManifest.xml'
+    }
     namespace 'com.kisiselborsa.asistani'
     compileSdk 35
     defaultConfig {
@@ -14,11 +20,12 @@ android {
         } else {
             resValue 'string', 'app_label', 'Borsa Asistanı'
         }
-        versionCode (project.hasProperty('readerTrial') ? 18 : 16)
-        versionName (project.hasProperty('readerTrial') ? '2.2-ForInvest-test' : '2.2')
+        versionCode (projection ? 19 : project.hasProperty('readerTrial') ? 18 : 16)
+        versionName (projection ? '2.2-OCR-test' : project.hasProperty('readerTrial') ? '2.2-ForInvest-test' : '2.2')
     }
 }
 
 dependencies {
+    if (projection) implementation 'com.google.mlkit:text-recognition:16.0.1'
     implementation 'com.google.firebase:firebase-messaging:24.1.1'
 }

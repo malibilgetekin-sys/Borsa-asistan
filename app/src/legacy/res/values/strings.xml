@@ -1,0 +1,3 @@
+<resources>
+    <string name="reader_scope">İsteğe bağlı Android Erişilebilirlik Hizmeti, ForInvest penceresindeki metinleri ve ekran öğelerini inceleyerek hisse, fiyat, hacim, kademe ve kurum satırlarını yerel test raporunda gösterir. Görünür metinler kişisel bilgi içerebilir. Okuma verileri kaydedilmez veya paylaşılmaz. Geçişi ayrıca seçerseniz ikinci hisse satırına bir kez tıklamayı dener. Emir göndermez. İzin vermeden de portföyü kullanabilirsiniz. İzni Android erişilebilirlik ayarlarından geri alabilirsiniz.</string>
+</resources>

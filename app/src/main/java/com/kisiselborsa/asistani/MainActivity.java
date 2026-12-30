@@ -56,7 +56,7 @@ public class MainActivity extends Activity {
         if(bold)t.setTypeface(null,Typeface.BOLD);
         t.setTextColor(0xFF18231F); t.setPadding(0,dp(6),0,dp(6)); return t;
     }
-    private Button button(String label, Runnable action){
+    Button button(String label, Runnable action){
         Button b=new Button(this); b.setText(label);
         b.setOnClickListener(v->action.run()); return b;
     }
@@ -153,7 +153,7 @@ public class MainActivity extends Activity {
         root.addView(text("Veri notu: Ücretsiz kaynak üzerinden yaklaşık/gecikmeli fiyat denenir. Veri her zaman bulunmayabilir veya gecikebilir; emir kararı için aracı kurum ekranını kontrol et. Tarama kapsamı sunucudaki sembol listesine bağlıdır.",13,false));
         setContentView(scroll);
     }
-    private EditText field(String hint, int inputType){
+    EditText field(String hint, int inputType){
         EditText e=new EditText(this); e.setSingleLine(true); e.setHint(hint);
         if((inputType & InputType.TYPE_MASK_CLASS)==InputType.TYPE_CLASS_NUMBER && (inputType & InputType.TYPE_NUMBER_FLAG_DECIMAL)!=0){
             // Do not let a locale-specific DigitsKeyListener strip pasted separators.
@@ -1099,7 +1099,7 @@ public class MainActivity extends Activity {
         showForm(holding.optString("code")+" · Maliyet",form);
     }
 
-    private int depthSession;
+    int depthSession;
     private void depthDialog(){
         LinearLayout f=new LinearLayout(this);
         f.setOrientation(LinearLayout.VERTICAL);
@@ -1144,44 +1144,12 @@ public class MainActivity extends Activity {
                 }
             }.run();
         }));
-        f.addView(button("Durdur",()->{depthSession++;ForInvestReader.stop();result.setText("Döngü durdu.");}));
-        f.addView(button("ForInvest · yerel okuma",()->{
-            ++depthSession;
-            LinearLayout choice=new LinearLayout(this);
-            choice.setOrientation(LinearLayout.VERTICAL);
-            EditText source=field("İlk kod (ör. EFOR)",InputType.TYPE_CLASS_TEXT);
-            EditText target=field("İkinci kod (yalnızca geçiş testi)",InputType.TYPE_CLASS_TEXT);
-            CheckBox automatic=new CheckBox(this);
-            automatic.setText("İzleme listesinde ikinci hisseye bir kez dokun");
-            choice.addView(source);choice.addView(target);choice.addView(automatic);
-            new AlertDialog.Builder(this).setTitle("ForInvest · cihaz testi").setView(choice)
-                .setMessage(getString(R.string.reader_scope)+"\n\n60 saniye içinde ilk detayı açın. Geçiş için listeye dönün. Süre dolmadan testi bitirin.")
-                .setNegativeButton("Vazgeç",null)
-                .setPositiveButton(ForInvestReader.enabled()?"Kabul et ve başlat":"Kabul et ve ayarları aç",(d,w)->{
-                    if(!ForInvestReader.enabled()){
-                        try{startActivity(new Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS));}
-                        catch(ActivityNotFoundException e){result.setText("Erişilebilirlik ayarları açılamadı.");}
-                        return;
-                    }
-                    java.util.Set<String> allowed=new java.util.HashSet<>();
-                    String a=source.getText().toString().trim().toUpperCase(Locale.ROOT);
-                    String b=automatic.isChecked()?target.getText().toString().trim().toUpperCase(Locale.ROOT):"";
-                    if(!a.matches("[A-Z0-9]{2,12}") || (automatic.isChecked()&&
-                        (!b.matches("[A-Z0-9]{2,12}")||a.equals(b)))){
-                        result.setText("İlk kodu girin. Geçiş için iki farklı kod gerekir.");return;
-                    }
-                    allowed.add(a);
-                    if(!b.isEmpty())allowed.add(b);
-                    result.setText(ForInvestReader.start(allowed,a,b,10+5*depth.getSelectedItemPosition())
-                        ?"Test başladı. ForInvest’e geçin. Kilitlemek okumayı durdurur."
-                        :"Başlatılamadı. Play kurulumunu ve erişilebilirlik iznini kontrol edin.");
-                }).show();
-        }));
-        f.addView(button("Okumayı bitir ve sonucu göster",()->{++depthSession;result.setText(ForInvestReader.finish());}));
+        f.addView(button("Durdur",()->{depthSession++;ReaderControls.stop();result.setText("Döngü durdu.");}));
+        ReaderControls.add(this,f,depth,result);
         f.addView(result);
         ScrollView scroll=new ScrollView(this);scroll.addView(f);
         AlertDialog dialog=new AlertDialog.Builder(this).setTitle("Portföy derinliği").setView(scroll).setNegativeButton("Kapat",null).create();
-        dialog.setOnDismissListener(d->{depthSession++;ForInvestReader.stop();});
+        dialog.setOnDismissListener(d->{depthSession++;ReaderControls.stop();});
         dialog.show();
     }
     private void scanDialog(){
