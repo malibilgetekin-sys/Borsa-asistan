@@ -121,12 +121,12 @@ public final class ScreenSession extends Service {
                 if(b!=null&&b.height()>0)words.add(new OcrRows.Word(e.getText(),b.left,b.centerY(),b.height()));
             }
         TrialPage page=new TrialPage();
-        for(String line:text.getText().split("\n"))page.quote.inspect(line);
+        for(String line:text.getText().split("\n"))OcrRows.inspect(page,line);
         if(!page.quote.sensitive()&&!page.quote.oversized()){
             if(words.size()>450){end("OCR kelime sınırı aşıldı. Okuma durdu.",true);return;}
             summary.quality(width,height,words);
             page=OcrRows.parse(words,symbols,height);
-            for(String line:text.getText().split("\n"))page.quote.inspect(line);
+            for(String line:text.getText().split("\n"))OcrRows.inspect(page,line);
         }
         if(!summary.accept(page,symbols,levels,(time-started)/1000)){
             end(page.quote.sensitive()?"Hassas ekran eşleşti. Okuma durdu. Örnekler silindi.":"OCR metin sınırı aşıldı. Okuma durdu.",true);

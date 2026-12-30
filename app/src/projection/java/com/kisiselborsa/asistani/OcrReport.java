@@ -4,7 +4,7 @@ import java.util.*;
 
 /** Local test output only. No quote, trading, notification or network interfaces. */
 final class OcrReport {
-    private static final String[] TYPES={"Fiyat","Hacim","Kademe","AKD","AKDE"};
+    private static final String[] TYPES={"Fiyat","Hacim","Adet","Kademe","AKD","AKDE"};
     private final Map<String,String> samples=new LinkedHashMap<>();
     private int frames, delayed, errors, sensitive;
     private String issue="Yok", safety="Yok", quality="Ölçülmedi";
@@ -46,11 +46,22 @@ final class OcrReport {
                 samples.put(code+"/Fiyat",tag+price+" · Alış "+bid+" · Satış "+ask);
             else{error("O06 Fiyat ve makas tutarsız.");bad=true;}
         }else if(valid(price)&&bid==null&&ask==null){
-            samples.put(code+"/Fiyat",tag+price+" · Alış/satış yok");
+            String label=p.fields.containsKey("Başlık")
+                    ?seconds+" sn · Başlık · Güncellik doğrulanmadı · "+price
+                    :tag+price+" · Alış/satış yok";
+            samples.put(code+"/Fiyat",label);
         }else if(price!=null||bid!=null||ask!=null){error("O07 Fiyat biçimi veya makas eksik.");bad=true;}
         if(vol!=null){
             if(vol.matches("[1-9][0-9]{0,14}"))samples.put(code+"/Hacim",tag+vol+" lot");
             else{error("O08 Hacim biçimi hatalı.");bad=true;}
+        }
+        boolean amount=false;
+        for(String name:new String[]{"Adet","Hacim"}){
+            String value=p.fields.get(name);
+            if(value!=null && p.quote.delayed()){
+                samples.put(code+"/"+name,tag+value);
+                amount=true;
+            }
         }
         boolean table=false;
         for(Map.Entry<String,String> e:p.tables(depth).entrySet()){
@@ -58,7 +69,7 @@ final class OcrReport {
             table=true;
             samples.put(code+"/"+e.getKey(),tag+e.getValue());
         }
-        if(!bad && !table && price==null && vol==null)error("O09 Tablo veya sayısal alan seçilemedi.");
+        if(!amount && !bad && !table && price==null && vol==null)error("O09 Tablo veya sayısal alan seçilemedi.");
         return true;
     }
     private static double num(String v){return Double.parseDouble(v.replace(',','.'));}
