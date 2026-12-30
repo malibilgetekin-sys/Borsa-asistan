@@ -55,4 +55,22 @@ final class DeviceVault {
                 }
             }
     }
+
+    // A pending position is never a holding or a ledger transaction.
+    static void stage(Context c,JSONObject draft)throws Exception{
+        Cipher cipher=Cipher.getInstance("AES/GCM/NoPadding");
+        cipher.init(Cipher.ENCRYPT_MODE,key(true));
+        String id=draft.getString("code");
+        cipher.updateAAD(("pending:"+id).getBytes("UTF-8"));
+        byte[] body=cipher.doFinal(draft.toString().getBytes("UTF-8"));
+        String blob=android.util.Base64.encodeToString(cipher.getIV(),2)+"."+android.util.Base64.encodeToString(body,2);
+        if(!c.getSharedPreferences("pending-shares",0).edit().putString(id,blob).commit())throw new IOException();
+    }
+    static JSONObject pending(Context c,String id)throws Exception{
+        String[] parts=c.getSharedPreferences("pending-shares",0).getString(id,"").split("[.]");
+        Cipher cipher=Cipher.getInstance("AES/GCM/NoPadding");
+        cipher.init(Cipher.DECRYPT_MODE,key(false),new GCMParameterSpec(128,android.util.Base64.decode(parts[0],2)));
+        cipher.updateAAD(("pending:"+id).getBytes("UTF-8"));
+        return new JSONObject(new String(cipher.doFinal(android.util.Base64.decode(parts[1],2)),"UTF-8"));
+    }
 }

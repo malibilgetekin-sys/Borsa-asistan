@@ -55,7 +55,8 @@ public final class ScanClient {
                 conn.setRequestProperty("Content-Type","application/json");
                 try(OutputStream out=conn.getOutputStream()){out.write(body.getBytes("UTF-8"));}
             }
-            if(conn.getResponseCode()!=200) throw new IOException();
+            int status=conn.getResponseCode();
+            if(status!=200) throw new IOException("HTTP "+status);
             try(InputStream in=conn.getInputStream()){
                 ByteArrayOutputStream out=new ByteArrayOutputStream();
                 byte[] buf=new byte[4096];

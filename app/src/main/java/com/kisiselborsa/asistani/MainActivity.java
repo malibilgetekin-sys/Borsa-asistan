@@ -121,21 +121,11 @@ public class MainActivity extends Activity {
         root.addView(text("Hisse ekle / güncelle (aynı hisseye yeni lot girersen ağırlıklı ortalama maliyet hesaplanır)",18,true));
         AutoCompleteTextView pick=new AutoCompleteTextView(this);
         code=pick;pick.setHint("Pay kodu veya şirket adı");pick.setSingleLine(true);
-        JSONObject master=catalog(this),shares=master.optJSONObject("shares");
-        ArrayList<String> names=new ArrayList<>();
-        if(shares!=null){
-            Iterator<String> it=shares.keys();
-            while(it.hasNext()){
-                String id=it.next();
-                if(ShareCatalog.check(master,id,System.currentTimeMillis()).isEmpty())
-                    names.add(id+" · "+shares.optJSONObject(id).optString("name"));
-            }
-        }
-        Collections.sort(names);
-        pick.setThreshold(1);
-        pick.setAdapter(new ArrayAdapter<String>(this,android.R.layout.simple_dropdown_item_1line,names));
-        pick.setOnItemClickListener((parent,v,pos,id)->pick.setText(parent.getItemAtPosition(pos).toString().split(" ")[0],false));
-        if(names.isEmpty())root.addView(text(ShareCatalog.MISSING,14,false));
+        catalogStatus=text("",14,false);
+        root.addView(catalogStatus);
+        updateCatalogPicker(pick);
+        root.addView(button("Pay kataloğunu yenile",()->scanDialog(true)));
+        root.addView(button("Doğrulama bekleyen taslaklar",this::drafts));
         code.setRawInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
         code.setShowSoftInputOnFocus(true);
         lot=field("Lot adedi", InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL);
@@ -170,6 +160,63 @@ public class MainActivity extends Activity {
         try{return new JSONObject(c.getSharedPreferences("verified-catalog",0).getString("data","{}"));}
         catch(Exception e){return new JSONObject();}
     }
+    private TextView catalogStatus;
+    private void updateCatalogPicker(AutoCompleteTextView pick){
+        JSONObject master=catalog(this),shares=master.optJSONObject("shares");
+        ArrayList<String> names=new ArrayList<>();
+        if(shares!=null){
+            Iterator<String> it=shares.keys();
+            while(it.hasNext()){
+                String id=it.next();
+                if(ShareCatalog.check(master,id,System.currentTimeMillis()).isEmpty())
+                    names.add(id+" · "+shares.optJSONObject(id).optString("name"));
+            }
+        }
+        Collections.sort(names);
+        pick.setThreshold(1);
+        pick.setAdapter(new ArrayAdapter<String>(this,android.R.layout.simple_dropdown_item_1line,names));
+        pick.setOnItemClickListener((parent,v,pos,id)->pick.setText(parent.getItemAtPosition(pos).toString().split(" ")[0],false));
+        catalogStatus.setText(names.isEmpty()?ShareCatalog.issue(master,System.currentTimeMillis()):"Doğrulanmış aktif pay · "+names.size());
+    }
+    private void drafts(){
+        String[] ids=getSharedPreferences("pending-shares",0).getAll().keySet().toArray(new String[0]);
+        if(ids.length==0){notice("Bekleyen kayıt yok.");return;}
+        new AlertDialog.Builder(this).setTitle("Taslak seç · portföye dahil değil").setItems(ids,(dialog,index)->{
+            String id=ids[index];
+            executor.execute(()->{
+                try{
+                    JSONObject d=DeviceVault.pending(this,id);
+                    main.post(()->{
+                        if(isDestroyed()||isFinishing())return;
+                        code.setText(id);lot.setText(d.optString("lot"));cost.setText(d.optString("cost"));
+                        price.setText("");
+                        notice("Taslak açıldı. Kodu ve tutarları kontrol ederek kaydedin.");
+                    });
+                }catch(Exception e){main.post(()->notice("Taslak açılamadı."));}
+            });
+        }).show();
+    }
+    private void pending(String id)throws Exception{
+        JSONObject draft=new JSONObject().put("code",id).put("lot",lot.getText().toString()).put("cost",cost.getText().toString());
+        boolean exists=getSharedPreferences("pending-shares",0).contains(id);
+        new AlertDialog.Builder(this).setTitle(id+" · Doğrulama bekliyor")
+            .setMessage(ShareCatalog.issue(catalog(this),System.currentTimeMillis())+
+                "\nKatalog yenilenene kadar lot ve maliyeti yalnız bu cihazda tutabilirsiniz. Fiyat saklanmaz. Taslak analize ve portföye girmez.")
+            .setPositiveButton("Kataloğu yenile",(d,w)->scanDialog(true))
+            .setNeutralButton(exists?"Taslağı güncelle":"Taslağı sakla",(d,w)->executor.execute(()->{
+                try{DeviceVault.stage(this,draft);main.post(()->notice("Taslak saklandı. Portföy değişmedi."));}
+                catch(Exception e){main.post(()->notice("Taslak saklanamadı."));}
+            })).setNegativeButton("Vazgeç",null).show();
+    }
+    private void storeCatalog(JSONObject data,String origin)throws Exception{
+        long now=System.currentTimeMillis();
+        if(!ShareCatalog.valid(data,now)||catalog(this).optLong("as_of_ms",0)>data.getLong("as_of_ms"))
+            throw new IOException("C04");
+        if(!getSharedPreferences("verified-catalog",0).edit().putString("data",data.toString()).commit())throw new IOException();
+        getSharedPreferences("connection",0).edit().putString("origin",origin).apply();
+        main.post(()->{if(!isDestroyed()&&!isFinishing()&&code instanceof AutoCompleteTextView)
+            updateCatalogPicker((AutoCompleteTextView)code);});
+    }
     private boolean allowed(String code){
         String reason=ShareCatalog.check(catalog(this),code,System.currentTimeMillis());
         if(!reason.isEmpty())notice(reason);
@@ -186,11 +233,14 @@ public class MainActivity extends Activity {
         if(updatingQuotes){Toast.makeText(this,"Fiyat güncellemesi bitince portföyü değiştirebilirsin.",Toast.LENGTH_SHORT).show();return;}
         try {
             String c=code.getText().toString().trim().toUpperCase(Locale.ROOT);
-            if(!allowed(c))return;
+
             double l=number(lot.getText().toString()), co=number(cost.getText().toString());
             String ps=price.getText().toString().trim();
             double p=ps.isEmpty()?0:number(ps);
             if(c.isEmpty()||!c.matches("[A-Z0-9.]{3,12}")||l<=0||l!=Math.rint(l)||co<=0||p<0)throw new Exception();
+            if(!c.matches("[A-Z][A-Z0-9]{2,11}"))throw new IllegalArgumentException();
+            if(!ShareCatalog.issue(catalog(this),System.currentTimeMillis()).isEmpty()){pending(c);return;}
+            if(!allowed(c))return;
             JSONObject o=new JSONObject(); o.put("code",c);o.put("lot",l);o.put("cost",co);o.put("price",p);
             o.put("quoteStatus",p>0?"manual_unverified":"awaiting_quote");
             o.put("priceSource",p>0?"manual":"none");
@@ -216,7 +266,7 @@ public class MainActivity extends Activity {
                 if(old.has("charges"))o.put("charges",old.getDouble("charges")+l*co*getSharedPreferences(PREF,0).getFloat("buyFeeRate",0.0009f));
                 items.put(found,o);
             } else items.put(o);
-            save(); code.setText("");lot.setText("");cost.setText("");price.setText("");refresh();
+            save(); getSharedPreferences("pending-shares",0).edit().remove(c).apply(); code.setText("");lot.setText("");cost.setText("");price.setText("");refresh();
         }catch(Exception e){Toast.makeText(this,"Hisse kodu, lot, maliyet ve fiyat bilgilerini kontrol et. Fiyatı boş bırakabilirsin.",Toast.LENGTH_LONG).show();}
     }
     private void updateAllQuotes(){
@@ -1152,7 +1202,8 @@ public class MainActivity extends Activity {
         dialog.setOnDismissListener(d->{depthSession++;ReaderControls.stop();});
         dialog.show();
     }
-    private void scanDialog(){
+    private void scanDialog(){scanDialog(false);}
+    private void scanDialog(boolean onlyCatalog){
         LinearLayout form=new LinearLayout(this);
         form.setOrientation(LinearLayout.VERTICAL);
         EditText host=field("https://sunucu",InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_URI);
@@ -1166,6 +1217,7 @@ public class MainActivity extends Activity {
         mode.setAdapter(new ArrayAdapter<String>(this,android.R.layout.simple_spinner_dropdown_item,
                 new String[]{"Baskı ve dönüşler","Tarama geçmişi","Hisse araştırması","Derinlik ve işlemler","Portföy dışı inceleme","Veri ve bağlantı durumu","Resmî pay kataloğunu güncelle"}));
         form.addView(mode);
+        if(onlyCatalog)mode.setSelection(6);
         EditText ticker=field("Hisse kodu (araştırma veya derinlik)",InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS);
         form.addView(ticker);
         Button fetch=new Button(this);
@@ -1188,17 +1240,24 @@ public class MainActivity extends Activity {
                 try {
                     JSONObject data=new JSONObject(ScanClient.load(origin,token,path));
                     if(selected==6){
-                        JSONObject all=data.getJSONObject("shares");
-                        if(all.length()==0||data.getLong("expires_ms")<=System.currentTimeMillis())throw new IOException();
-                        if(!getSharedPreferences("verified-catalog",0).edit().putString("data",data.toString()).commit())throw new IOException();
-                        main.post(()->{notice("Pay kataloğu güncellendi · "+all.length());recreate();});
+                        storeCatalog(data,origin);
+                        main.post(()->view.setText("Katalog doğrulandı. Kapatıp mevcut formdan kaydedin."));
                         return;
+                    }
+                    if(!ShareCatalog.issue(catalog(this),System.currentTimeMillis()).isEmpty()){
+                        try{storeCatalog(new JSONObject(ScanClient.load(origin,token,"catalog")),origin);}
+                        catch(Exception ignored){main.post(()->catalogStatus.setText("C05 · Katalog alınamadı. Önceki kayıt korundu."));}
                     }
                     getSharedPreferences("connection",0).edit().putString("origin",origin).apply();
                     String body=selected==4?ResearchView.outside(data,holdings):ResearchView.render(selected,symbol,data);
                     main.post(()->view.setText(body));
                 } catch(Exception e){
-                    main.post(()->view.setText(R.string.scan_error));
+                    String msg="HTTP 503".equals(e.getMessage())?"C06 · Sunucuda doğrulanmış, güncel pay listesi yok.":
+                        "HTTP 404".equals(e.getMessage())?"C07 · Sunucu katalog yolunu desteklemiyor.":
+                        "HTTP 401".equals(e.getMessage())?"C08 · İstemci yetkisi reddedildi.":
+                        "C04".equals(e.getMessage())?"C04 · Geçersiz veya eski katalog reddedildi.":
+                        "C05 · HTTPS adresi, bağlantı veya anahtar doğrulanamadı.";
+                    main.post(()->view.setText(selected==6?msg:getString(R.string.scan_error)));
                 } finally {main.post(()->fetch.setEnabled(true));}
             });
         });

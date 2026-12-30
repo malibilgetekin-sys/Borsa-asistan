@@ -67,7 +67,7 @@ public final class ScreenSession extends Service {
             registered=true;
             ocr=TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS);
             Rect rect=getSystemService(WindowManager.class).getMaximumWindowMetrics().getBounds();
-            double scale=Math.min(1,2400.0/Math.max(rect.width(),rect.height()));
+            double scale=Math.min(1,3200.0/Math.max(rect.width(),rect.height()));
             int w=(int)(rect.width()*scale),h=(int)(rect.height()*scale);
             reader=ImageReader.newInstance(w,h,PixelFormat.RGBA_8888,2);
             reader.setOnImageAvailableListener(this::capture,ui);
@@ -107,13 +107,13 @@ public final class ScreenSession extends Service {
                     if(closed)return;
                     if(!open()){end("Ekran kilitlendi.",true);return;}
                     if(!task.isSuccessful()){end("OCR çalıştırılamadı.",false);return;}
-                    if(visible && SystemClock.elapsedRealtime()-started<60000)read(task.getResult(),now);
-                }catch(RuntimeException e){summary.error("OCR biçimi çözülemedi.");status("Kare atlandı.");}
+                    if(visible && SystemClock.elapsedRealtime()-started<60000)read(task.getResult(),now,width,height);
+                }catch(RuntimeException e){summary.error("O10 OCR biçimi çözülemedi.");status("Kare atlandı.");}
                 finally{busy=false;bmp.recycle();}
             });
         }catch(RuntimeException e){end("Kare alınamadı.",false);}
     }
-    private void read(Text text,long time){
+    private void read(Text text,long time,int width,int height){
         List<OcrRows.Word> words=new ArrayList<>();
         for(Text.TextBlock block:text.getTextBlocks())for(Text.Line line:block.getLines())
             for(Text.Element e:line.getElements()){
@@ -124,7 +124,8 @@ public final class ScreenSession extends Service {
         for(String line:text.getText().split("\n"))page.quote.inspect(line);
         if(!page.quote.sensitive()&&!page.quote.oversized()){
             if(words.size()>450){end("OCR kelime sınırı aşıldı. Okuma durdu.",true);return;}
-            page=OcrRows.parse(words,symbols);
+            summary.quality(width,height,words);
+            page=OcrRows.parse(words,symbols,height);
             for(String line:text.getText().split("\n"))page.quote.inspect(line);
         }
         if(!summary.accept(page,symbols,levels,(time-started)/1000)){

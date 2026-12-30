@@ -5,9 +5,13 @@ import java.util.regex.Pattern;
 
 /** Untrusted accessibility observations. Never a market data source by themselves. */
 final class VisibleQuote {
-    private static final Pattern SENSITIVE = Pattern.compile(
-        "giriş|şifre|parola|doğrula|\\bpin\\b|otp|login|password|emir|order|hesap|portföy|bakiye|alım satım",
-        Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE);
+    private static final int FLAGS=Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE;
+    private static final Pattern AUTH=Pattern.compile("giriş|şifre|parola|doğrula|\\bpin\\b|otp|login|password|giris|sifre|dogrula",FLAGS);
+    private static final Pattern ACCOUNT=Pattern.compile("hesap|portföy|portfoy|bakiye|iban|müşteri no",FLAGS);
+    private static final Pattern ORDER=Pattern.compile("emir|emri|order|alım satım|alim satim",FLAGS);
+    private static final Pattern PUBLIC_TERM=Pattern.compile("\\b(demir|kardemir|erdemir|isdemir|demirtaş)\\b",FLAGS);
+    private String reason="";
+    String reason(){return reason;}
     private static final List<String> LABELS = Arrays.asList("Hisse","Son Fiyat","Alış","Satış","Hacim (Lot)");
     private final Map<String,String> values = new HashMap<>();
     private static final Pattern DELAY=Pattern.compile("gecikme|gecikmeli|delayed|delay|gecikmiş",Pattern.CASE_INSENSITIVE|Pattern.UNICODE_CASE);
@@ -17,7 +21,10 @@ final class VisibleQuote {
     boolean oversized(){return oversized;}
 
     void inspect(String text) {
-        sensitive |= SENSITIVE.matcher(text).find();
+        if(AUTH.matcher(text).find())reason="S01";
+        else if(ACCOUNT.matcher(text).find())reason="S02";
+        else if(ORDER.matcher(PUBLIC_TERM.matcher(text).replaceAll(" ")).find())reason="S03";
+        sensitive |= !reason.isEmpty();
         delayed |= DELAY.matcher(text).find();
         oversized |= text.length()>256;
         denied |= sensitive || oversized || delayed;
