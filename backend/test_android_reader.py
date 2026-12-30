@@ -131,3 +131,44 @@ class Android(unittest.TestCase):
             monitor(driver,gate,lambda:({},{}),stop,Mock(),Mock())
         gate.submit.assert_not_called()
         driver.close.assert_called_once()
+
+    def test_reference_outlives_session(self):
+        from android_reader import monitor
+        from threading import Event
+        from unittest.mock import Mock
+        for mode in ('stop','catalog','partial','expired','rejected'):
+            with self.subTest(mode=mode),patch.dict(os.environ,BIST_DEPTH='10'):
+                stop=Event()
+                clock=[0]
+                driver,report,invalidate=Mock(),Mock(),Mock()
+                row=frame(1000,10)
+                driver.read.return_value=row
+                parts=decode('ABC',row,1000,3000)
+                events=[]
+                now=[1000000000]
+                def ref(symbol,kind):
+                    if mode=='stop':
+                        stop.set()
+                    if mode=='catalog':
+                        clock[0]=31
+                    return dict(parts[kind],symbol=symbol,exchange_ts_ms=1000,source='REF',status='LIVE')
+                def receive(event):
+                    if events and mode=='rejected':
+                        raise ValueError('rejected')
+                    events.append(event)
+                    if mode=='expired':
+                        now[0]+=3000000000
+                    if mode=='partial':
+                        stop.set()
+                def catalog(now):
+                    return (['XYZ'] if clock[0] else ['ABC']),'verified_catalog'
+                invalidate.side_effect=stop.set
+                gate=ScreenGate('SCREEN','REF',ref,receive,3000)
+                with patch('time.time_ns',side_effect=lambda:now[0]),patch('time.monotonic',side_effect=lambda:clock[0]),patch('feed.universe',side_effect=catalog):
+                    monitor(driver,gate,lambda:({},{}),stop,invalidate,report)
+                self.assertEqual(len(events),int(mode in ('partial','expired','rejected')))
+                self.assertFalse(any(path.endswith('/quote') for path,_ in events))
+                self.assertFalse(gate.last)
+                invalidate.assert_called_once()
+                driver.close.assert_called_once()
+                report.assert_not_called()

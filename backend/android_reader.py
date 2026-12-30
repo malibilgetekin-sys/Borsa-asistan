@@ -96,7 +96,7 @@ class ScreenGate:
         self.reference,self.accept,self.age=reference,accept,age
         self.last={}
 
-    def submit(self,symbol,fields):
+    def submit(self,symbol,fields,*,before_publish=None):
         now=time.time_ns()//1000000
         stamp=fields['exchange_ts_ms']
         parts=decode(symbol,fields,now,self.age)
@@ -113,11 +113,21 @@ class ScreenGate:
                          else feed.compare_stream(kind,data,self.other,now,self.age))):
                 raise ValueError('Bağımsız teyit yok')
             pending.append(('/internal/v1/'+kind,data))
-        if not 0<=time.time_ns()//1000000-stamp<self.age:
-            raise ValueError('Veri eskidi')
         # Publish the quote last so its stop calculation sees the new book.
-        for event in pending[1:]+pending[:1]:
-            self.accept(event)
+        for index,event in enumerate(pending[1:]+pending[:1]):
+            # A reference lookup or earlier delivery can outlive the session.
+            if before_publish is not None:
+                before_publish()
+            if not 0<=time.time_ns()//1000000-stamp<self.age:
+                if index==0:
+                    raise ValueError('Veri eskidi')
+                raise ConnectionError('Kısmi teslim sırasında veri eskidi')
+            try:
+                self.accept(event)
+            except (KeyError,TypeError,ValueError,OverflowError) as exc:
+                if index:
+                    raise ConnectionError('Kısmi kayıt reddedildi') from exc
+                raise
         self.last[symbol]=stamp
 
 
@@ -157,6 +167,19 @@ def monitor(driver, gate, holdings, stop, invalidate, report):
             raise ValueError('Doğrulanmış evren gerekli')
         return tuple(universe)
 
+    def before_publish():
+        nonlocal until
+        if time.monotonic()>=until:
+            try:
+                current=catalog()
+            except ValueError as exc:
+                raise ConnectionError('Katalog doğrulanamadı') from exc
+            if current!=universe:
+                raise ConnectionError('İzleme listesi değişti')
+            until=time.monotonic()+30
+        if stop.is_set():
+            raise InterruptedError('İzleme durduruldu')
+
     while not stop.is_set():
         try:
             universe=catalog()
@@ -188,7 +211,7 @@ def monitor(driver, gate, holdings, stop, invalidate, report):
                         break
                     until=time.monotonic()+30
                 try:
-                    gate.submit(symbol,fields)
+                    gate.submit(symbol,fields,before_publish=before_publish)
                 except (KeyError,TypeError,ValueError,OverflowError):
                     report('REJECTED',time.monotonic()-start)
                     stop.wait(.1)
@@ -205,6 +228,8 @@ def monitor(driver, gate, holdings, stop, invalidate, report):
             return
         except (OSError,ValueError):
             invalidate()
+            if stop.is_set():
+                return
             report('DISCONNECTED',0)
             stop.wait(delay)
             delay=min(60,delay*2)
